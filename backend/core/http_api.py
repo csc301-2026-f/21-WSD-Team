@@ -106,6 +106,16 @@ def create_http_api(core_service):
         response = success_response(move_id)
         return jsonify(response)
 
+    @http_api.post("/api/v1/actions/copy")
+    def execute_copy_action():
+        action = request.get_json()
+        file_path = action.get("file_path")
+        destination_mount = action.get("destination_mount")
+        recommendation_id = action.get("recommendation_id")
+        copy_id = core_service.execute_copy(file_path, destination_mount, recommendation_id)
+        response = success_response(copy_id)
+        return jsonify(response)
+
     @http_api.get("/api/v1/actions/<action_id>")
     def get_action_status(action_id):
         status = core_service.get_action_status(action_id)

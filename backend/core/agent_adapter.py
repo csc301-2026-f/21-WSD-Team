@@ -133,5 +133,12 @@ class LinuxAgentAdapter:
             raise RuntimeError("Invalid file move")
         return move_handle
 
+    def start_copy_file(self, file_path: str, destination_mount: str):
+        move_handle = self.backend.start_copy_file(file_path, destination_mount)
+        if isinstance(move_handle, ErrorCode):
+            logger.error("Invalid file copy")
+            raise RuntimeError("Invalid file copy")
+        return move_handle
+
     def close(self):
         self.backend.close()

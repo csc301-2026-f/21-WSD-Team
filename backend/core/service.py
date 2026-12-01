@@ -280,6 +280,40 @@ class CoreService:
         self.database.save_file_move_record(record)
         return move_id
 
+    def execute_copy(self, file_path, destination_mount, recommendation_id = None):
+        """
+        Execute file copy
+        """
+        if recommendation_id is not None:
+            if not isinstance(self.agent, LinuxAgentAdapter):
+                raise RuntimeError("Recommended copy is unavailable")
+            recommendation = next((item for item in self.database.list_recommendations()
+                                   if item["recommendation_id"] == recommendation_id), None)
+            if recommendation is None or recommendation["action"] != "cache":
+                raise RuntimeError("Invalid copy recommendation")
+            file_path = next((file.absolute_path for file in self.agent.list_tracked_files()
+                              if str(file.file_id) == str(recommendation["file_id"])), None)
+            if file_path is None:
+                raise RuntimeError("Recommended file not found")
+            mounts = self.get_mergerfs_pool_mounts().get(recommendation["target_device_id"], [])
+            if len(mounts) != 1:
+                raise RuntimeError("Cannot determine destination mount")
+            destination_mount = mounts[0]
+        copy_id = str(uuid.uuid4())
+        copy_handle = self.agent.start_copy_file(file_path, destination_mount)
+        self.movements[copy_id] = copy_handle
+        record = {"move_id": copy_id,
+                  "recommendation_id": recommendation_id,
+                  "host_id": self.host_id,
+                  "source_path": copy_handle.source_path,
+                  "target_path": copy_handle.destination_path,
+                  "bytes_total": copy_handle.total_bytes,
+                  "status": "in_progress",
+                  "started_at_utc": datetime.now(timezone.utc).isoformat().replace("+00:00", "Z")
+                  }
+        self.database.save_file_move_record(record)
+        return copy_id
+
     def get_action_status(self, action_id):
         action = self.movements[action_id]
         result = action.result()
