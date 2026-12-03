@@ -220,6 +220,7 @@ CREATE TABLE IF NOT EXISTS file_move_records (
     recommendation_id TEXT,
     host_id TEXT NOT NULL,
     file_id TEXT,
+    action TEXT NOT NULL DEFAULT 'move' CHECK (action IN ('move', 'copy')), -- 'move' or 'copy'
     source_path TEXT NOT NULL,
     target_path TEXT NOT NULL,
     source_device_id TEXT,
@@ -348,13 +349,13 @@ Registers or updates a watched file or directory path. On conflict on `path`, up
 Returns registered subscriptions, optionally filtered by status (`'active'`, `'paused'`, `'removed'`).
 
 #### `save_file_move_record(record: Dict[str, Any]) -> None`
-Creates or updates a file migration record. On conflict on `move_id`, updates `bytes_moved`, `status`, `error_message`, and timestamps.
+Creates or updates a file move or copy record (`action` in `{"move", "copy"}`, defaulting to `"move"` if omitted). On conflict on `move_id`, updates `bytes_moved`, `status`, `error_message`, timestamps, and `action` (preserving existing `action` when omitted).
 
 #### `get_incomplete_file_moves() -> List[Dict[str, Any]]`
-Returns all moves with `status IN ('approved', 'in_progress')` ordered by `updated_at_utc ASC`. This is a database query; CORE does not currently call it on startup or resume the returned moves.
+Returns all moves and copies with `status IN ('approved', 'in_progress')` ordered by `updated_at_utc ASC`. This is a database query; CORE does not currently call it on startup or resume the returned transfers.
 
-#### `list_file_move_records(status: Optional[str] = None, limit: int = 100) -> List[Dict[str, Any]]`
-Returns historical migration jobs, ordered by `updated_at_utc DESC`.
+#### `list_file_move_records(status: Optional[str] = None, limit: int = 100, action: Optional[str] = None) -> List[Dict[str, Any]]`
+Returns historical move/copy jobs, optionally filtered by `status` and/or `action`, ordered by `updated_at_utc DESC`.
 
 ---
 

@@ -202,6 +202,7 @@ def test_new_move_defaults_to_pending_with_nothing_moved(repo):
     repo.save_file_move_record(move())
     (row,) = repo.list_file_move_records()
     assert row["status"] == "pending"
+    assert row["action"] == "move"
     assert row["bytes_moved"] == 0
     assert row["bytes_total"] == 1000
     assert row["source_path"] == "/hdd/video.mkv"
@@ -300,6 +301,67 @@ def test_move_with_unknown_recommendation_is_rejected(repo):
     """
     with pytest.raises(sqlite3.IntegrityError):
         repo.save_file_move_record(move(recommendation_id="does-not-exist"))
+
+
+@pytest.mark.parametrize("action", ["move", "copy"])
+def test_every_documented_action_can_be_saved_and_filtered(repo, action):
+    repo.save_file_move_record(move(move_id=f"rec-{action}", action=action))
+    rows = repo.list_file_move_records(action=action)
+    assert len(rows) == 1
+    assert rows[0]["action"] == action
+
+
+def test_copy_progress_update_preserves_action_when_omitted(repo, clock):
+    repo.save_file_move_record(move(move_id="copy-1", action="copy", status="in_progress"))
+    repo.save_file_move_record(move(move_id="copy-1", status="completed", bytes_moved=1000))
+    (row,) = repo.list_file_move_records()
+    assert row["action"] == "copy"
+    assert row["status"] == "completed"
+
+
+def test_invalid_move_action_is_rejected(repo):
+    with pytest.raises(ValueError):
+        repo.save_file_move_record(move(action="invalid_action"))
+
+
+def test_existing_db_without_action_column_is_migrated(db_path):
+    conn = sqlite3.connect(db_path)
+    conn.execute("""
+        CREATE TABLE file_move_records (
+            move_id TEXT PRIMARY KEY,
+            recommendation_id TEXT,
+            host_id TEXT NOT NULL,
+            file_id TEXT,
+            source_path TEXT NOT NULL,
+            target_path TEXT NOT NULL,
+            source_device_id TEXT,
+            target_device_id TEXT,
+            bytes_total INTEGER,
+            bytes_moved INTEGER DEFAULT 0,
+            status TEXT NOT NULL DEFAULT 'pending',
+            error_message TEXT,
+            started_at_utc TEXT,
+            completed_at_utc TEXT,
+            updated_at_utc TEXT NOT NULL
+        )
+    """)
+    conn.execute("""
+        INSERT INTO file_move_records (
+            move_id, host_id, source_path, target_path, status, updated_at_utc
+        ) VALUES ('legacy-1', 'host-1', '/a', '/b', 'completed', '2026-11-25T12:00:00Z')
+    """)
+    conn.commit()
+    conn.close()
+
+    migrated = SQLiteHistoryRepository(db_path=db_path)
+    rows = migrated.list_file_move_records()
+    assert len(rows) == 1
+    assert rows[0]["move_id"] == "legacy-1"
+    assert rows[0]["action"] == "move"
+    migrated.save_file_move_record(move(move_id="new-copy", action="copy"))
+    assert migrated.list_file_move_records(action="copy")[0]["move_id"] == "new-copy"
+    del migrated
+    gc.collect()
 
 
 # --------------------------------------------------------------------------- #

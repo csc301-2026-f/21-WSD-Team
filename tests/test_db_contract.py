@@ -522,3 +522,50 @@ def test_file_move_record_lifecycle_and_resume(repo):
     completed = repo.list_file_move_records(status="completed")
     assert len(completed) == 1
     assert completed[0]["bytes_moved"] == 104857600
+    assert completed[0]["action"] == "move"
+
+
+def test_file_move_record_action_copy_and_validation(repo):
+    copy_rec = {
+        "move_id": "copy_1",
+        "action": "copy",
+        "source_path": "/hdd/model.bin",
+        "target_path": "/ssd/model.bin",
+        "bytes_total": 2048,
+        "bytes_moved": 512,
+        "status": "in_progress",
+    }
+    repo.save_file_move_record(copy_rec)
+    incomplete = repo.get_incomplete_file_moves()
+    assert len(incomplete) == 1
+    assert incomplete[0]["action"] == "copy"
+
+    # Progress update without re-specifying action must preserve 'copy'
+    repo.save_file_move_record({
+        "move_id": "copy_1",
+        "source_path": "/hdd/model.bin",
+        "target_path": "/ssd/model.bin",
+        "bytes_total": 2048,
+        "bytes_moved": 2048,
+        "status": "completed",
+    })
+    repo.save_file_move_record({
+        "move_id": "move_2",
+        "action": "move",
+        "source_path": "/hdd/other.bin",
+        "target_path": "/ssd/other.bin",
+        "status": "completed",
+    })
+
+    copies = repo.list_file_move_records(action="copy")
+    moves = repo.list_file_move_records(action="move")
+    assert [r["move_id"] for r in copies] == ["copy_1"]
+    assert [r["move_id"] for r in moves] == ["move_2"]
+
+    with pytest.raises(ValueError):
+        repo.save_file_move_record({
+            "move_id": "bad_1",
+            "action": "delete",
+            "source_path": "/hdd/bad.bin",
+            "target_path": "/ssd/bad.bin",
+        })

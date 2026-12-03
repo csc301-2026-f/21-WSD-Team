@@ -25,6 +25,16 @@ class SQLiteHistoryRepository:
             if schema_path.exists():
                 with open(schema_path, "r", encoding="utf-8") as f:
                     conn.executescript(f.read())
+            move_cols = {
+                row["name"]
+                for row in conn.execute("PRAGMA table_info(file_move_records)").fetchall()
+            }
+            if move_cols and "action" not in move_cols:
+                conn.execute(
+                    "ALTER TABLE file_move_records "
+                    "ADD COLUMN action TEXT NOT NULL DEFAULT 'move' "
+                    "CHECK (action IN ('move', 'copy'))"
+                )
             conn.commit()
 
     # For Shengrong (Core): Ingests discovered storage devices
@@ -405,19 +415,27 @@ class SQLiteHistoryRepository:
                 )
             return [dict(row) for row in cursor.fetchall()]
 
-    # For Core & Algo: Save or update a file move record and its execution result
+    # For Core & Algo: Save or update a file move/copy record and its execution result
     def save_file_move_record(self, record: Dict[str, Any]) -> None:
+        raw_action = record.get("action")
+        if raw_action is not None and raw_action not in ("move", "copy"):
+            raise ValueError(
+                f"Invalid file move action {raw_action!r}; expected 'move' or 'copy'"
+            )
+        action_for_insert = raw_action if raw_action is not None else "move"
+
         now = datetime.now(timezone.utc).isoformat()
         with self._get_connection() as conn:
             conn.cursor().execute(
                 """
                 INSERT INTO file_move_records (
-                    move_id, recommendation_id, host_id, file_id,
+                    move_id, recommendation_id, host_id, file_id, action,
                     source_path, target_path, source_device_id, target_device_id,
                     bytes_total, bytes_moved, status, error_message,
                     started_at_utc, completed_at_utc, updated_at_utc
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 ON CONFLICT(move_id) DO UPDATE SET
+                    action = COALESCE(?, file_move_records.action),
                     bytes_moved = excluded.bytes_moved,
                     status = excluded.status,
                     error_message = excluded.error_message,
@@ -430,6 +448,7 @@ class SQLiteHistoryRepository:
                     record.get("recommendation_id"),
                     record.get("host_id", "default_host"),
                     record.get("file_id"),
+                    action_for_insert,
                     record["source_path"],
                     record["target_path"],
                     record.get("source_device_id"),
@@ -441,11 +460,12 @@ class SQLiteHistoryRepository:
                     record.get("started_at_utc"),
                     record.get("completed_at_utc"),
                     now,
+                    raw_action,
                 ),
             )
             conn.commit()
 
-    # For Core: Fetch unfinished approved/in-progress file moves on startup to resume
+    # For Core: Fetch unfinished approved/in-progress file moves/copies on startup to resume
     def get_incomplete_file_moves(self) -> List[Dict[str, Any]]:
         with self._get_connection() as conn:
             cursor = conn.cursor()
@@ -458,31 +478,36 @@ class SQLiteHistoryRepository:
             )
             return [dict(row) for row in cursor.fetchall()]
 
-    # For Core & UI: List historical file move records and outcomes
+    # For Core & UI: List historical file move/copy records and outcomes
     def list_file_move_records(
-        self, status: Optional[str] = None, limit: int = 100
+        self,
+        status: Optional[str] = None,
+        limit: int = 100,
+        action: Optional[str] = None,
     ) -> List[Dict[str, Any]]:
+        conditions = []
+        params: List[Any] = []
+        if status:
+            conditions.append("status = ?")
+            params.append(status)
+        if action:
+            conditions.append("action = ?")
+            params.append(action)
+
+        where_clause = f"WHERE {' AND '.join(conditions)}" if conditions else ""
+        params.append(limit)
+
         with self._get_connection() as conn:
             cursor = conn.cursor()
-            if status:
-                cursor.execute(
-                    """
-                    SELECT * FROM file_move_records
-                    WHERE status = ?
-                    ORDER BY updated_at_utc DESC
-                    LIMIT ?
-                    """,
-                    (status, limit),
-                )
-            else:
-                cursor.execute(
-                    """
-                    SELECT * FROM file_move_records
-                    ORDER BY updated_at_utc DESC
-                    LIMIT ?
-                    """,
-                    (limit,),
-                )
+            cursor.execute(
+                f"""
+                SELECT * FROM file_move_records
+                {where_clause}
+                ORDER BY updated_at_utc DESC
+                LIMIT ?
+                """,
+                params,
+            )
             return [dict(row) for row in cursor.fetchall()]
 
     #SETTINGS & RECOMMENDATIONS
