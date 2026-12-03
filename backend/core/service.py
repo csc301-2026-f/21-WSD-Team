@@ -80,6 +80,7 @@ class CoreService:
         if isinstance(self.agent, LinuxAgentAdapter):
             try:
                 self.capabilities["file_level_pooling"] = bool(self.get_mergerfs_pool_device_ids())
+                self.capabilities["ssd_caching"] = self.capabilities["file_level_pooling"]
             except (RuntimeError, OSError, subprocess.CalledProcessError):
                 self.capabilities["file_level_pooling"] = False
                 self.capabilities["ssd_caching"] = False
@@ -337,11 +338,15 @@ class CoreService:
         self.database.save_file_move_record(record)
         return copy_id
 
+    def execute_cancel(self, action_id):
+        action = self.movements[action_id]
+        return action.cancel()
+
     def get_action_status(self, action_id):
         action = self.movements[action_id]
-        result = action.result()
-        if isinstance(result, ErrorCode):
-            if isinstance(self.agent, LinuxAgentAdapter):
+        if isinstance(self.agent, LinuxAgentAdapter):
+            result = action.result()
+            if isinstance(result, ErrorCode):
                 result = result.name
                 logger.error(f"File movement error: {result}")
             return {"progress": action.progress(), "is_running": action.is_running(), "result": result}

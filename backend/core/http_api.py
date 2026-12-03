@@ -116,6 +116,14 @@ def create_http_api(core_service):
         response = success_response(copy_id)
         return jsonify(response)
 
+    @http_api.post("/api/v1/actions/cancel")
+    def execute_cancel_action():
+        action = request.get_json()
+        action_id = action.get("action_id")
+        result = core_service.execute_cancel(action_id)
+        response = success_response(result)
+        return jsonify(response)
+
     @http_api.get("/api/v1/actions/<action_id>")
     def get_action_status(action_id):
         status = core_service.get_action_status(action_id)
