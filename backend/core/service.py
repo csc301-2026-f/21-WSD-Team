@@ -3,7 +3,7 @@
 from datetime import datetime, timezone, timedelta
 from .demo_data import load_demo_input
 from backend.linux.models import ErrorCode
-from .agent_adapter import LinuxAgentAdapter
+from .agent_adapter import LinuxAgentAdapter, WindowsAgentAdapter
 import logging
 import os
 import uuid
@@ -82,6 +82,7 @@ class CoreService:
                 self.capabilities["file_level_pooling"] = bool(self.get_mergerfs_pool_device_ids())
             except (RuntimeError, OSError, subprocess.CalledProcessError):
                 self.capabilities["file_level_pooling"] = False
+                self.capabilities["ssd_caching"] = False
         return self.capabilities
 
     def get_current_process_activity(self):
@@ -142,7 +143,7 @@ class CoreService:
         else:
             devices = self.agent.get_devices()
             host_id = None
-            if isinstance(self.agent, LinuxAgentAdapter) and mode != "ssd_caching" and devices:
+            if isinstance(self.agent, LinuxAgentAdapter) and devices:
                 pool_ids = self.get_mergerfs_pool_device_ids()
                 devices = [device for device in devices if device["device_id"] in pool_ids]
                 if not devices:
@@ -251,28 +252,49 @@ class CoreService:
         Execute file movement
         """
         if recommendation_id is not None:
-            if not isinstance(self.agent, LinuxAgentAdapter):
-                raise RuntimeError("Recommended move is unavailable")
             recommendation = next((item for item in self.database.list_recommendations()
                                    if item["recommendation_id"] == recommendation_id), None)
             if recommendation is None or recommendation["action"] != "move":
                 raise RuntimeError("Invalid move recommendation")
-            file_path = next((file.absolute_path for file in self.agent.list_tracked_files()
-                              if str(file.file_id) == str(recommendation["file_id"])), None)
-            if file_path is None:
-                raise RuntimeError("Recommended file not found")
-            mounts = self.get_mergerfs_pool_mounts().get(recommendation["target_device_id"], [])
-            if len(mounts) != 1:
-                raise RuntimeError("Cannot determine destination mount")
-            destination_mount = mounts[0]
+            if isinstance(self.agent, LinuxAgentAdapter):
+                file_path = next((file.absolute_path for file in self.agent.list_tracked_files()
+                                  if str(file.file_id) == str(recommendation["file_id"])), None)
+                if file_path is None:
+                    raise RuntimeError("Recommended file not found")
+                mounts = self.get_mergerfs_pool_mounts().get(recommendation["target_device_id"], [])
+                if len(mounts) != 1:
+                    raise RuntimeError("Cannot determine destination mount")
+                destination_mount = mounts[0]
+            else:
+                current = datetime.now(timezone.utc)
+                start_utc = (current - timedelta(minutes = 60)).isoformat().replace("+00:00", "Z")
+                end_utc = current.isoformat().replace("+00:00", "Z")
+                file_activity = self.database.query_file_activity_windows(start_utc, end_utc)
+                file_path = next((activity["path"] for activity in file_activity
+                                  if str(activity["file_id"]) == str(recommendation["file_id"])), None)
+                if file_path is None:
+                    raise RuntimeError("Recommended file not found")
+                devices = self.agent.get_devices()
+                mounts = next((device["mount_points"] for device in devices
+                               if str(device["device_id"]) == str(recommendation["target_device_id"])), [])
+                if len(mounts) != 1:
+                    raise RuntimeError("Cannot determine destination mount")
+                destination_mount = mounts[0]
         move_id = str(uuid.uuid4())
-        move_handle = self.agent.start_move_file(file_path, destination_mount)
+        if isinstance(self.agent, LinuxAgentAdapter):
+            move_handle = self.agent.start_move_file(file_path, destination_mount)
+        else:
+            move_handle, error = self.agent.start_move(file_path, destination_mount)
+            if error is not None:
+                logger.error(f"File movement error:{error.code.name}")
+                raise RuntimeError(f"File movement error:{error.code.name}")
         self.movements[move_id] = move_handle
+        #TODO Might add a new field "action"
         record = {"move_id": move_id,
                   "recommendation_id": recommendation_id,
                   "host_id": self.host_id,
-                  "source_path": move_handle.source_path,
-                  "target_path": move_handle.destination_path,
+                  "source_path": str(move_handle.source_path),
+                  "target_path": str(move_handle.destination_path),
                   "bytes_total": move_handle.total_bytes,
                   "status": "in_progress",
                   "started_at_utc": datetime.now(timezone.utc).isoformat().replace("+00:00", "Z")
@@ -302,6 +324,7 @@ class CoreService:
         copy_id = str(uuid.uuid4())
         copy_handle = self.agent.start_copy_file(file_path, destination_mount)
         self.movements[copy_id] = copy_handle
+        #TODO Might add a new field "action"
         record = {"move_id": copy_id,
                   "recommendation_id": recommendation_id,
                   "host_id": self.host_id,
@@ -318,12 +341,14 @@ class CoreService:
         action = self.movements[action_id]
         result = action.result()
         if isinstance(result, ErrorCode):
-            result = result.name
-            logger.error(f"File movement error: {result}")
-        return {"progress": action.progress(),
-                "is_running": action.is_running(),
-                "result": result
-                }
+            if isinstance(self.agent, LinuxAgentAdapter):
+                result = result.name
+                logger.error(f"File movement error: {result}")
+            return {"progress": action.progress(), "is_running": action.is_running(), "result": result}
+        else:
+            pass
+    #TODO wait for implement
+
 
     #Helper function
     def get_mergerfs_pool_mounts(self):

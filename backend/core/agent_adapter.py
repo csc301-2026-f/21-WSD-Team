@@ -32,6 +32,9 @@ class WindowsAgentAdapter:
     def get_file_activity(self, sample_window_seconds = 10, now_ns = None) -> list[dict]:
         return normalize_windows_file_activity(self.backend.get_file_activity(sample_window_seconds, now_ns))
 
+    def start_move(self, source_path, destination_mount, destination_rel_path = None):
+        return self.backend.file_mover.start_move(source_path, destination_mount, destination_rel_path)
+
     def close(self):
         self.backend.close()
 
