@@ -265,8 +265,8 @@ From D1, the **two core storage modes** are:
 
 - [ ] **TODO · ENRIQUE + MOHAN + SHENGRONG** — Confirm whether OS-02 supports per-process real-time I/O (US-01) on each platform; include one response and unavailable-field behavior.
   - **Answer / evidence:** _Write here, or link an API sample / PR._
-- [ ] **TODO · SAHIL + SHENGRONG + DANNY** — Agree on process-history API fields, stable process identity and the history UI path (US-02).
-  - **Answer / evidence:** _Write here, or link an API sample / PR._
+- [x] **TODO · SAHIL + SHENGRONG + DANNY** — Agree on process-history API fields, stable process identity and the history UI path (US-02).
+  - **Answer / evidence:** Composite process-instance identity `f"{pid}_{start_time_utc}"` implemented in DB `process_metrics` table; queried via `query_process_history` (raw or time-bucketed) and surfaced via `/api/v1/processes/history` (HTTP-01m). Verified in `tests/integration/test_us02_history.py`.
 - [ ] **TODO · ENRIQUE + MOHAN + JOHN/JESSLYN** — Record what file placement and caching operations are technically feasible and safe (US-03 / US-04 / US-05).
   - **Answer / evidence:** _Write here, or link an API sample / PR._
 - [ ] **TODO · SHENGRONG + DANNY + ENRIQUE + MOHAN** — Specify explicit Auto Mode authorization and safe-execution restrictions (US-06).
@@ -494,6 +494,25 @@ Merged implementation: [PR #63](https://github.com/csc301-2026-f/21-WSD-Team/pul
     "write_average_gap": float | None,     # optional; bytes
     "source": str,
 }
+
+# FileSubscription (Monitored file/folder paths across restarts)
+{
+    "subscription_id": str, "host_id": str, "path": str,
+    "target_type": str,               # "file" or "folder"
+    "status": str,                    # "active", "paused", "removed"
+    "created_at_utc": str, "updated_at_utc": str,
+}
+
+# FileMoveRecord (Stored migration status and byte counts)
+{
+    "move_id": str, "recommendation_id": str | None, "host_id": str,
+    "file_id": str | None, "source_path": str, "target_path": str,
+    "source_device_id": str | None, "target_device_id": str | None,
+    "bytes_total": int | None, "bytes_moved": int,
+    "status": str,                    # "pending", "approved", "in_progress", "completed", "failed", "cancelled"
+    "error_message": str | None, "started_at_utc": str | None,
+    "completed_at_utc": str | None, "updated_at_utc": str,
+}
 ```
 
 The optional gap fields measure the average distance from the end of one read or write to the start of the next operation of the same kind on the same open file. Zero means sequential access; omitted or `null` means unavailable. Linux supplies these fields when measured, and DB preserves them for prediction and scoring.
@@ -642,7 +661,7 @@ All three collectors sample in a daemon thread about once per second. `interval_
 |---|---|---|---|
 | Disk | 600 | 599 | returns `ErrorCode.INVALID_TIME_INTERVAL` while started |
 | Process | 10 | 9 | raises `ValueError` while started |
-| File | 60 | 59 | raises `ValueError` (only while started; returns `{}` when stopped) |
+| File | 61 | 60 | raises `ValueError` (only while started; returns `{}` when stopped) |
 
 At most 16,384 files can be tracked at once (`MAX_TRACKED_FILES`).
 
@@ -655,11 +674,11 @@ At most 16,384 files can be tracked at once (`MAX_TRACKED_FILES`).
 | `file_id` | `int` | Assigned by this collector. IDs can have gaps and can repeat across backend instances |
 | `absolute_path` | `str` | Canonical absolute path, symlinks resolved |
 | `inode` | `int` | `st_ino` from `os.stat()` at the last check |
-| `device` | `int` | `st_dev` from `os.stat()` at the last check (raw value, not a block device name) |
+| `device` | `str \| None` | Linux disk or logical device name from sysfs, or `None` if unresolved. Partitions resolve to their parent disk. For a mergerfs file the collector attempts to identify the underlying branch device. |
 
 Equality and hashing use `(file_id, absolute_path)`. Tracking a path twice or tracking a hard link to the same inode returns the existing record. Removing it and tracking it again assigns a new ID.
 
-**Replacement at the same path.** When the sampler detects a changed device or inode, it constructs a new `File` without the required `file_id`. This raises `TypeError` in the sampling thread and stops new file samples for all tracked files. Existing history can still be returned.
+**Replacement at the same path.** When the sampler detects a changed filesystem device or inode, it updates the record and attempts to bind the probe to the replacement. The path keeps its collector ID and counter slot.
 
 `FileMetric` is the activity of one file over an interval (difference of two cumulative samples):
 
@@ -683,7 +702,7 @@ Gap details: the gap of an operation is `|start − previous_end|`, tracked per 
 
 `get_all_file_stats()` returns `None` for a file until it has been present in `interval_seconds + 1` samples, for example right after it is tracked.
 
-**Suggested mapping to the shared `FileActivity` record (§02.1)** for CORE:
+CORE emits one row per tracked file with sufficient history. The Linux adapter maps the following fields into the shared `FileActivity` record (§02.1).
 
 | `FileActivity` field | Linux source |
 |---|---|
@@ -691,10 +710,13 @@ Gap details: the gap of an operation is `|start − previous_end|`, tracked per 
 | `window_start_utc` / `window_end_utc` | `timestamp` / estimated end from `timestamp + duration` seconds |
 | `read_bytes` / `write_bytes` | `read_completed_bytes` / `write_completed_bytes` |
 | `read_ops` / `write_ops` | `read_success_ops` / `write_success_ops` |
-| `file_size_bytes` | **Not provided by `FileMetric`.** Collected internally, but not exposed; CORE can `os.stat()` the path for now |
-| `device_id` | **Not provided.** `File.device` is a raw `st_dev`, not a block device name like `nvme0n1` |
-| `file_id` | `file.file_id` is a collector-local integer. A shared string ID needs a scope if records span backend instances |
-| `source` | Suggested `"linux_ebpf"` |
+| `file_size_bytes` | CORE reads `os.stat(path).st_size`, or returns `null` on an OS error |
+| `device_id` | `file.device`, e.g. `"nvme0n1"` or `null` |
+| `file_id` | `file.file_id` converted to a string, scoped to this collector instance |
+| `source` | `"linux_ebpf"` |
+| `read_average_gap` / `write_average_gap` | Mean gap in bytes, or `null` when no gap was measured |
+
+**Linux path inputs.** File and folder tracking, mergerfs lookup, and both move arguments use `validate_tracking_path()`. Supply an absolute filesystem-encodable string. A relative or empty string returns `PATH_NOT_ABSOLUTE`. Non-string or unencodable input returns `INVALID_PATH` (18). For absolute paths the same error covers ASCII control characters (including DEL), semicolon, ampersand, vertical bar, backtick, angle brackets, and the sequences `$(` and `${`. Spaces are allowed.
 
 #### Requirements for file tracking
 
@@ -710,8 +732,8 @@ These calls work independently of `start()`. The caller supplies an existing mer
 
 | Call | Result |
 |---|---|
-| `get_actual_path(file_path)` | Reads `user.mergerfs.fullpath` and `user.mergerfs.relpath`. Returns the underlying source path, or `NOT_ON_MERGERFS` on any xattr read error, including a missing file or denied access. |
-| `start_move_file(file_path, destination_mount)` | Starts `mv --` on the underlying paths, preserving the pool-relative path. Returns a `MoveHandle` once the process starts. Validation or launch can return `PATH_NOT_ABSOLUTE`, `FILE_NOT_FOUND`, `NOT_A_DIRECTORY`, `NOT_ON_MERGERFS`, `ALREADY_ON_DESTINATION`, or `MOVE_FAILED`. A missing destination subdirectory normally causes a later `MOVE_FAILED`. |
+| `get_actual_path(file_path)` | Validates the path as above, then reads `user.mergerfs.fullpath` and `user.mergerfs.relpath`. Returns the underlying source path, or `NOT_ON_MERGERFS` on any xattr read error, including a missing file or denied access. |
+| `start_move_file(file_path, destination_mount)` | Starts `mv --` on the underlying paths, preserving the pool-relative path. Returns a `MoveHandle` once the process starts. Validation or launch can return `INVALID_PATH`, `PATH_NOT_ABSOLUTE`, `FILE_NOT_FOUND`, `NOT_A_DIRECTORY`, `NOT_ON_MERGERFS`, `ALREADY_ON_DESTINATION`, or `MOVE_FAILED`. A missing destination subdirectory normally causes a later `MOVE_FAILED`. |
 | Existing destination | After the same-path check, an existing destination entry raises `AttributeError` before launch. The code refers to `DESTINATION_EXISTS`, while the enum defines `FILE_ALREADY_EXISTS`. The existence check and the move are separate, so a concurrent destination creation can still be overwritten. |
 
 `MoveHandle` exposes `source_path` (pool path), `actual_path` (source branch path), `destination_path` and `total_bytes` (initial size).
@@ -770,61 +792,75 @@ The module-level helpers in [file_operation.py](../backend/linux/file_operation.
 
 Current access point:
 ```python
-__init__.py
-     def create_backend(host_id: str) -> WindowsBackend
+# backend/windows/__init__.py
+def create_backend(host_id: str) -> WindowsBackend: ...
 ```
 Current implemented interface:
 
 ```python
 class WindowsBackend:
-    # don't call __init__, call create_backend instead
-    def __init__(self, host_id: str,etw_source: EtwSource,device_provider: DeviceProvider): ...
+    # Use create_backend() to construct the wired backend.
+    def __init__(
+        self, host_id: str, etw_source: EtwSource,
+        device_provider: DeviceProvider, file_mover: WindowsFileMover,
+    ): ...
 
     def start(self) -> None: ...
     def close(self) -> None: ...
-
     def get_devices(self) -> list[Device]: ...
 
     def get_device_metrics(
-        self,
-        sample_window_seconds: float = 10.0,
+        self, sample_window_seconds: float = 10.0,
     ) -> list[DeviceMetric]: ...
 
     def get_process_metrics(
-        self,
-        sample_window_seconds: float = 10.0,
+        self, sample_window_seconds: float = 10.0,
     ) -> list[ProcessMetric]: ...
 
     def get_file_activity(
-        self,
-        sample_window_seconds: int,
-        now_ns: int | None = None,
-    ) -> list[FileActivity]:
+        self, sample_window_seconds: int, now_ns: int | None = None,
+    ) -> list[FileActivity]: ...
 
-    def get_collection_health(self) -> CollectionHealth:
+    def get_collection_health(self) -> CollectionHealth: ...
+
+class WindowsFileMover:
+    def start_move(
+        self, source_path: str | os.PathLike[str],
+        destination_mount: str, destination_rel_path: Path | None = None,
+    ) -> tuple[MoveHandle | None, MoveError | None]: ...
+
+    def move_file(
+        self, source_path: str | os.PathLike[str],
+        destination_mount: str, destination_rel_path: Path | None = None,
+        progress_callback: Callable[[float], None] | None = None,
+        cancel_call: Callable[[None], bool] | None = None,
+    ) -> MoveResult: ...
 ```
 
-The coded `get_file_activity()`, and `get_collection_health` interfaces do not work as of now.
+`get_collection_health()` is implemented through `EtwSource.get_health()` and `EtwTransport.get_health()`. It reports session state, received-event count, last event time and errors. `events_lost` is currently fixed at `0`; event-loss tracking is not implemented. CORE does not expose this health record over HTTP.
+
+`backend.file_mover` provides standalone `start_move(...)` and `move_file(...)` calls. CORE's file-move endpoints currently use the Linux adapter; Windows file moves are not yet connected to CORE.
 
 
 ### Expected capabilities — Windows
 
 | Capability | Status | Notes |
 |---|---|---|
-| `device_metrics` | **Implemented; verification pending** | Tracing every single DiskIO event the kernel fires and logging it with disk number |
-| `process_metrics` | **Planned** | Already tracing every single FileIO event the kernel fires as to also catch cache hits, can order by PID |
-| `process_to_device_attribution` | **Planned** | Can sort/filter DiskIO events by PID if required |
-| `file_access_metrics` | **Planned** | Tracing FileIO events, need to complete the path with drive letter. |
+| `device_metrics` | **Implemented** | Tracing every single DiskIO event the kernel fires and logging it with disk number |
+| `process_metrics` | **Implemented** | Aggregates file I/O events by PID and verified process start time |
+| `process_to_device_attribution` | **Implemented in Windows backend** | Returns a device when the selected events contain exactly one known device ID; otherwise `None`. CORE's capability flag is currently false |
+| `file_access_metrics` | **Implemented** | ETW file activity includes resolved paths and source devices when available |
+| `file_move` | **Backend component available** | `WindowsFileMover` supports standalone moves; CORE movement integration remains Linux-only |
 | `file_level_pooling` | **Planned** | WinFsp envisioned |
 | `ssd_caching` | **Planned** | No cache/redirection implementation |
-| `file_move` | **Planned** | No file migration function |
 | `dry_run_action` | **Planned** | No dry-run function |
   
 **Notes:**
 - Device and process information is represented using frozen Python dataclasses.
 - Collects events with a callback: only runs when needed with as little overhead as required.
-- Metrics are always cumulative viewed events: no history from before tracking started is available.
-- FileIO metrics are currently unavailable.
+- Metrics are always cumulative viewed events: no history from before tracking started is available, rely on database layer.
+- File moving may fail and return a move error code.
+- Process attribution is not guaranteed and may return `None`
 ---
 
 ### 03.1 | ENRIQUE — WINDOWS PRODUCER CHECKLIST
@@ -841,6 +877,7 @@ The coded `get_file_activity()`, and `get_collection_health` interfaces do not w
     - `aggregation.py` (keeps all processed events and uses them to create metrics),
     - `device_provider.py` (discovers disks and mount points with WMI), 
     - `etw_source.py` (ETW DiskIO and FileIO events decoder),
+    - `file_operations.py` (file mover, alongside its defined classes),
     - `transport.py` (Kernel tracking setup),
     - `__init.py__` (links the modules together with create_backend),
     - `__main__.py` (callable from the admin console with python -m),   
@@ -853,6 +890,8 @@ The coded `get_file_activity()`, and `get_collection_health` interfaces do not w
     - WMI:
       - discover all disks and mount points
       - admin permission may be required
+    - File Moving:
+      - r/w permissions on relevant files and directories
 - [x] **TODO · ENRIQUE** — Available process/file/device IO metrics and units / unavailable fields
 
   - **Answer / evidence:**
@@ -869,7 +908,7 @@ The coded `get_file_activity()`, and `get_collection_health` interfaces do not w
   Event handling happens by callback, so cadence is as fast as events happen. Overhead not yet measured.
 
   **Known Limitations**
-  - FileIO events are dropped if no prior DiskIO event has mapped their FileObject to a physical drive
+  - FileIO events are kept until usable if no prior DiskIO event has mapped their FileObject to a physical drive
   - Likewise DiskIO events will not count towards a file's diskIO if no prior FileIO event has mapped it to its FileObject
   - A FileIO event is only duplicated as DiskIO event if it misses the cache
   - Process name may not always be obtainable
@@ -896,15 +935,12 @@ The coded `get_file_activity()`, and `get_collection_health` interfaces do not w
     raises ValueError
     ```
 Remaining Work:
-  - properly filter by FileIO or DiskIO for their respective metrics
-  - properly assign FileIO paths
   - measure collection health and dropped events
-  - move from pid to either (start_time,pid) or process name
   - investigate WinFsp
 
 ---
 
-**Current milestone:** The Windows backend currently implements EWT to track system-wide IO operations for disk, file, and processes alike. While only diskIO can effectively be measures as of now, the events pertaining to file and process operations are processed correctly. ssd caching, integration tests, process start time and storage actions remain to be implemented.
+**Current milestone:** The Windows backend currently implements EWT to track system-wide IO operations for disk, file, and processes alike, and it reports metrics for all three. ssd caching, and winfsp remain to be implemented.
 
 
 ## 03.2 | MOHAN — LINUX PRODUCER CHECKLIST
@@ -1056,20 +1092,32 @@ Remaining Work:
                           exact call route to be agreed)
 ```
 
-### Initial signatures (PROPOSAL)
+### Current signatures (IMPLEMENTED)
 
 ```python
 def upsert_devices(devices: list[dict]) -> None: ...
 def ingest_device_metrics(samples: list[dict]) -> None: ...
 def ingest_process_metrics(samples: list[dict]) -> None: ...
-def ingest_file_activity(samples: list[dict]) -> None: ...  # OPTIONAL
+def ingest_file_activity(samples: list[dict]) -> None: ...
 
 def query_device_history(device_ids: list[str], start_utc: str,
                          end_utc: str, bucket_seconds: int | None = None) -> list[dict]: ...
 def query_process_history(process_instance_ids: list[str], start_utc: str,
                           end_utc: str, bucket_seconds: int | None = None) -> list[dict]: ...
 def query_file_heat(start_utc: str, end_utc: str, limit: int = 100,
-                    device_ids: list[str] | None = None) -> list[dict]: ...  # CONDITIONAL
+                    device_ids: list[str] | None = None,
+                    path: str | None = None) -> list[dict]: ...
+def query_file_activity_windows(start_utc: str, end_utc: str,
+                                path: str | None = None,
+                                device_ids: list[str] | None = None,
+                                limit: int = 5000) -> list[dict]: ...
+
+def upsert_file_subscription(sub: dict) -> None: ...
+def list_file_subscriptions(status: str | None = None) -> list[dict]: ...
+
+def save_file_move_record(record: dict) -> None: ...
+def get_incomplete_file_moves() -> list[dict]: ...
+def list_file_move_records(status: str | None = None, limit: int = 100) -> list[dict]: ...
 
 def get_settings() -> dict: ...
 def save_settings(settings: dict) -> None: ...
@@ -1083,13 +1131,13 @@ def list_recommendations(mode: str | None = None) -> list[dict]: ...
 > **IF YOU OWN THE DATABASE:** Please complete each **TODO** below, including query examples. **ALGO + CORE reviewers:** Confirm that the history queries meet our needs. **QA:** Test save/query round-trips.
 
 - [x] **TODO · SAHIL** — Database engine, table/schema approach, migrations
-  - **Answer / evidence:** Proposed design: Embedded SQLite with Write-Ahead Logging (`PRAGMA journal_mode=WAL;`) for concurrent local access without external server dependencies. Schema to be auto-initialized on startup via `CREATE TABLE IF NOT EXISTS`; migrations planned via a lightweight `schema_version` pragma table. (Status: Implemented).
+  - **Answer / evidence:** Embedded SQLite with Write-Ahead Logging (`PRAGMA journal_mode=WAL;`) for concurrent local access without external server dependencies. Schema auto-initialized on startup via `schema.sql` (`CREATE TABLE IF NOT EXISTS`). Tables: `devices`, `device_metrics`, `process_metrics`, `recommendations`, `app_settings`, `file_activity`, `file_subscriptions`, `file_move_records`. (Status: Implemented and Verified in CI).
 
 - [x] **TODO · SAHIL** — Concrete Python callable/module or service adapter
-  - **Answer / evidence:** Proposed interface: `wsd.db.repository.SQLiteHistoryRepository` implementing the abstract `HistoryRepository` protocol. Core and Algorithm modules consume plain Python dictionaries/dataclasses—no SQL syntax or database connection handles leak across component boundaries. (Status: Implemented).
+  - **Answer / evidence:** Interface: `backend.db.repository.SQLiteHistoryRepository` consumed directly or wrapped by Core's `backend.core.db_adapter.DataBaseAdaptor`. Core and Algorithm modules consume plain Python dictionaries/dataclasses—no SQL syntax or database connection handles leak across component boundaries. (Status: Implemented).
 
 - [x] **TODO · SAHIL** — Raw vs aggregated history; filter/time-window/bucket semantics
-  - **Answer / evidence:** Proposed design: Raw telemetry samples stored chronologically. History queries accept `bucket_seconds`:
+  - **Answer / evidence:** Raw telemetry samples stored chronologically. History queries accept `bucket_seconds`:
     - `bucket_seconds=None`: Returns raw recorded samples within `[start_utc, end_utc]`.
     - `bucket_seconds > 0`: Aggregates samples using SQL `AVG(read_bytes_per_sec)`, `MAX()`, and `AVG(read_iops)` binned by timestamp intervals.
 
@@ -1105,18 +1153,32 @@ def list_recommendations(mode: str | None = None) -> list[dict]: ...
     - Processes identified using composite strings: `f"{pid}_{start_time_utc}"` to prevent PID collision across restarts (US-02).
     - If the OS agent does not provide file activity, `query_file_heat()` returns an explicit empty list `[]` with status indicating file tracking is unsupported—heat scores are never guessed.
 
+- [x] **TODO · SAHIL** — File activity, sequential gap metrics, and query ordering
+  - **Answer / evidence:** 
+    - `file_activity` table stores historical file activity windows with `read_average_gap` and `write_average_gap` (`REAL`, nullable), representing sequential vs random I/O gap distance in bytes (`0.0` = fully sequential, `None` if no operations contributed a gap).
+    - `query_file_activity_windows()` returns telemetry windows ordered by `window_start_utc DESC` (most recent windows first) with default `limit=5000` to feed prediction algorithms with the freshest telemetry. The algorithm checks window continuity and overlap.
+    - `query_file_heat()` computes aggregated heat per file key (`total_read_bytes`, `total_write_bytes`, `total_bytes`, `sample_count`, `avg_read_average_gap`, `avg_write_average_gap`) with optional `path` filter for exact absolute filepath lookup.
+
+- [x] **TODO · SAHIL** — File monitoring subscriptions & move resume state persistence
+  - **Answer / evidence:**
+    - `file_subscriptions` persists watched files and folders across restarts (`subscription_id`, `host_id`, `path` UNIQUE, `target_type`, `status`, `created_at_utc`, `updated_at_utc`).
+    - `file_move_records` tracks file migration progress and lifecycle (`move_id`, `recommendation_id`, `source_path`, `target_path`, `bytes_total`, `bytes_moved`, `status`, `error_message`, timestamps).
+    - `get_incomplete_file_moves()` returns stored moves with `status IN ('approved', 'in_progress')`. Records persist across restarts, but CORE does not currently query them on startup or resume transfers from a saved byte offset.
+    - CORE saves an `in_progress` record when a move starts. Live progress and results come from the move handle; ongoing byte counts and completion are not yet written back to the database.
+
 - [x] **TODO · SAHIL** — Expected query cost, indexes and batch limits
-  - **Answer / evidence:** Composite indexes planned for `(device_id, timestamp_utc)` and `(process_instance_id, timestamp_utc)`. Ingestion planned with batched transactions (`executemany`) up to 500 records per commit. **Performance note:** `<10ms` for 24-hour historical queries is an unverified design target, not an empirically measured benchmark. Actual latency will be verified in QA benchmarks.
+  - **Answer / evidence:** Composite indexes implemented: `(device_id, timestamp_utc)`, `(process_instance_id, timestamp_utc)`, `(window_start_utc, window_end_utc)`, `(path, window_start_utc)`, `(device_id, window_start_utc)`, and status indexes on subscriptions and move records. Ingestion executes with batched transactions (`executemany`).
 
 - [x] **TODO · SAHIL** — Document history needed for US-02 and benchmark comparison data retention/queries for US-07; do not generate a time-saved number from device IOPS alone.
   - **Answer / evidence:** US-02 historical process queries handled via `query_process_history`. US-07 (estimated time saved) delegates impact calculation to QA benchmark baselines: DB stores baseline run IDs and actual run durations, returning `{"status": "unavailable"}` if no direct baseline benchmark exists.
 
 - [x] **TODO · SAHIL** — Success + empty + invalid-input examples/fixtures
-  - **Answer / evidence:** Fixtures committed to repository branch under `tests/fixtures/`:
+  - **Answer / evidence:** Fixtures committed under `tests/fixtures/`:
     - Device History Success: `tests/fixtures/history_sample.json`
     - Empty Result: `tests/fixtures/history_empty.json`
     - Process History (US-02): `tests/fixtures/process_history_sample.json`
     - Unsupported File Heat: `tests/fixtures/file_heat_unsupported.json`
+    - Full DB unit tests in `tests/test_db_contract.py` (30 passed).
 
 ### 04.2 | DB CONSUMERS + JUAN — Review and test checklist
 
@@ -1733,7 +1795,7 @@ This example follows **US-05** and illustrates an **SSD-caching recommendation**
 ### 10.2 | Contract acceptance checkboxes — Separate from implementation
 
 - [ ] **TODO · OS-01/02** — Enrique + Mohan contract updates received; Shengrong + Algorithm consumer review recorded; Juan fixtures reviewed.
-- [ ] **TODO · DB-01** — Sahil contract received; John/Jesslyn + Shengrong agree; Juan fixtures reviewed.
+- [X] **TODO · DB-01** — Sahil contract received; John/Jesslyn + Shengrong agree; Juan fixtures reviewed.
 - [ ] **TODO · ALGO-01/02** — John/Jesslyn publish RAID0 and SSD-caching signatures/examples; Shengrong/OS owners/Danny review; Juan test plan recorded.
 - [ ] **TODO · HTTP-01** — Shengrong publishes endpoint shapes; Danny signs off on UI needs; Juan test plan recorded.
 - [ ] **TODO · QA-01/03** — Juan submits reusable test fixtures/scripts/CI draft; all relevant owners and John/Shengrong review.
@@ -1758,7 +1820,7 @@ This example follows **US-05** and illustrates an **SSD-caching recommendation**
 
 - [ ] **TODO · TEAM** — Fill in your assigned worksheet and request any missing data from the APIs you consume.
 - [ ] **TODO · SHENGRONG** — Confirm the normalization schema and transport after consumer review.
-- [ ] **TODO · SAHIL** — Provide historical query examples and documented empty-history behavior.
+- [x] **TODO · SAHIL** — Provide historical query examples and documented empty-history behavior.
 - [ ] **TODO · JOHN + JESSLYN** — Provide one explainable recommendation fixture for each storage mode.
 - [ ] **TODO · DANNY** — Connect the existing dashboard to mock API responses before switching to real data.
 - [ ] **TODO · JUAN** — Add baseline contract tests and CI to detect incompatible changes in PRs.
