@@ -290,10 +290,10 @@ class CoreService:
                 logger.error(f"File movement error:{error.code.name}")
                 raise RuntimeError(f"File movement error:{error.code.name}")
         self.movements[move_id] = move_handle
-        #TODO Might add a new field "action"
         record = {"move_id": move_id,
                   "recommendation_id": recommendation_id,
                   "host_id": self.host_id,
+                  "action": "move",
                   "source_path": str(move_handle.source_path),
                   "target_path": str(move_handle.destination_path),
                   "bytes_total": move_handle.total_bytes,
@@ -325,10 +325,10 @@ class CoreService:
         copy_id = str(uuid.uuid4())
         copy_handle = self.agent.start_copy_file(file_path, destination_mount)
         self.movements[copy_id] = copy_handle
-        #TODO Might add a new field "action"
         record = {"move_id": copy_id,
                   "recommendation_id": recommendation_id,
                   "host_id": self.host_id,
+                  "action": "copy",
                   "source_path": copy_handle.source_path,
                   "target_path": copy_handle.destination_path,
                   "bytes_total": copy_handle.total_bytes,
