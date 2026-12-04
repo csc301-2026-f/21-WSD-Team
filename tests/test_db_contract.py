@@ -458,6 +458,37 @@ def test_save_recommendations_empty_list_is_noop(repo):
     repo.save_recommendations([])  # must not raise
     assert repo.list_recommendations() == []
 
+def test_save_recommendations_replaces_previous_batch_per_mode(repo):
+    first_raid = {
+        **RECOMMENDATION,
+        "recommendation_id": "raid0-ts1",
+        "mode": "raid0",
+        "created_at_utc": "2026-10-08T20:00:00Z",
+    }
+    second_raid = {
+        **RECOMMENDATION,
+        "recommendation_id": "raid0-ts2",
+        "mode": "raid0",
+        "created_at_utc": "2026-10-08T20:05:00Z",
+    }
+    ssd_rec = {
+        **RECOMMENDATION,
+        "recommendation_id": "ssd-ts1",
+        "mode": "ssd_caching",
+        "action": "cache",
+        "created_at_utc": "2026-10-08T20:00:00Z",
+    }
+
+    repo.save_recommendations([first_raid, ssd_rec])
+    # Refreshing raid0 with a new timestamped ID replaces old raid0 rows
+    # while leaving ssd_caching rows untouched.
+    repo.save_recommendations([second_raid])
+
+    raid_recs = repo.list_recommendations(mode="raid0")
+    ssd_recs = repo.list_recommendations(mode="ssd_caching")
+    assert [r["recommendation_id"] for r in raid_recs] == ["raid0-ts2"]
+    assert [r["recommendation_id"] for r in ssd_recs] == ["ssd-ts1"]
+
 
 # file_subscriptions / file_move_records (File migration & resume)
 

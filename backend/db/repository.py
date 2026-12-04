@@ -545,12 +545,15 @@ class SQLiteHistoryRepository:
                     result[row["key"]] = row["value"]
             return result
 
-    # For John & Jesslyn (Algorithm): Store generated recommendations
+    # For John & Jesslyn (Algorithm): Store generated recommendations (replacing prior batch per mode)
     def save_recommendations(self, items: List[Dict[str, Any]]) -> None:
         if not items:
             return
-        records = [
-            (
+        by_mode_ids: Dict[str, List[str]] = {}
+        records = []
+        for r in items:
+            by_mode_ids.setdefault(r["mode"], []).append(r["recommendation_id"])
+            records.append((
                 r["recommendation_id"],
                 r["mode"],
                 r["action"],
@@ -562,11 +565,17 @@ class SQLiteHistoryRepository:
                 1 if r.get("requires_approval", True) else 0,
                 json.dumps(r.get("estimated_benefit")),
                 json.dumps(r.get("constraints", [])),
-            )
-            for r in items
-        ]
+            ))
         with self._get_connection() as conn:
-            conn.cursor().executemany(
+            cursor = conn.cursor()
+            for mode, rec_ids in by_mode_ids.items():
+                unique_ids = list(dict.fromkeys(rec_ids))
+                placeholders = ",".join("?" for _ in unique_ids)
+                cursor.execute(
+                    f"DELETE FROM recommendations WHERE mode = ? AND recommendation_id NOT IN ({placeholders})",
+                    [mode, *unique_ids],
+                )
+            cursor.executemany(
                 """
                 INSERT INTO recommendations (
                     recommendation_id, mode, action, file_id, source_device_id,

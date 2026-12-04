@@ -365,7 +365,7 @@ Returns historical move/copy jobs, optionally filtered by `status` and/or `actio
 Saves and loads key-value application settings. Complex types (dictionaries, lists, booleans, floats) are serialized and deserialized via JSON.
 
 #### `save_recommendations(items: List[Dict[str, Any]]) -> None` / `list_recommendations(mode: Optional[str] = None) -> List[Dict[str, Any]]`
-Stores algorithm placement recommendations. Upserts on `recommendation_id`. Automatically serializes and deserializes JSON fields (`estimated_benefit`, `constraints`).
+Stores the latest batch of algorithm placement recommendations per `mode`. Replaces stale rows for each `mode` present in `items` (preserving other modes) and upserts matching `recommendation_id` rows. Automatically serializes and deserializes JSON fields (`estimated_benefit`, `constraints`).
 
 ---
 
