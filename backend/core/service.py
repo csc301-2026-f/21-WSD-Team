@@ -365,7 +365,7 @@ class CoreService:
                     result = "MOVE_FAILED"
                 logger.error(f"File movement error: {result}")
             elif action.result is not None:
-                result = action.result.destionation_path
+                result = action.result.destination_path
             return {"progress": action.progress, "is_running": is_running, "result": result}
 
 
