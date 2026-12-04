@@ -8,6 +8,9 @@ import logging
 import os
 import uuid
 import subprocess
+
+from ..windows.file_operations import MoveResult
+
 logger = logging.getLogger(__name__)
 
 class CoreService:
@@ -351,8 +354,19 @@ class CoreService:
                 logger.error(f"File movement error: {result}")
             return {"progress": action.progress(), "is_running": action.is_running(), "result": result}
         else:
-            pass
-    #TODO wait for implement
+            #TODO might need to update
+            is_running = action._thread.is_alive()
+            result = None
+            error = action.error
+            if error is not None:
+                try:
+                    result = error.code.name
+                except AttributeError:
+                    result = "MOVE_FAILED"
+                logger.error(f"File movement error: {result}")
+            elif action.result is not None:
+                result = action.result.destionation_path
+            return {"progress": action.progress, "is_running": is_running, "result": result}
 
 
     #Helper function
