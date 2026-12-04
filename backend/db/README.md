@@ -381,7 +381,7 @@ Stores the latest batch of algorithm placement recommendations per `mode`. Repla
 ## 7. Current Limitations
 
 1. **Pruning Daemon:** Automatic 7-day telemetry pruning is currently triggered manually or on schedule by CORE; the repository does not spawn its own background pruning thread.
-2. **Dynamic Schema Migration:** Schema initialization uses `schema.sql`. Column additions (such as adding new gap metrics) on pre-existing non-volatile user databases require a lightweight SQLite migration script or rebuilding the database file.
+2. **Dynamic Schema Migration:** Schema initialization runs `schema.sql` and automatically applies additive `ALTER TABLE ... ADD COLUMN` migrations for known column additions (`file_activity.read_average_gap`, `file_activity.write_average_gap`, `file_move_records.action`, `devices.mount_points`). Structural changes (such as altering constraints or removing/renaming columns) on pre-existing user databases would still require a migration script or rebuilding the database file.
 
 ---
 

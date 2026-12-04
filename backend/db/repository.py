@@ -8,6 +8,22 @@ from typing import Any, Dict, List, Optional
 
 
 class SQLiteHistoryRepository:
+    _COLUMN_MIGRATIONS = {
+        "devices": (
+            ("mount_points", "TEXT"),
+        ),
+        "file_activity": (
+            ("read_average_gap", "REAL"),
+            ("write_average_gap", "REAL"),
+        ),
+        "file_move_records": (
+            (
+                "action",
+                "TEXT NOT NULL DEFAULT 'move' CHECK (action IN ('move', 'copy'))",
+            ),
+        ),
+    }
+
     def __init__(self, db_path: str = "wsd.db"):
         self.db_path = db_path
         self._init_db()
@@ -25,16 +41,18 @@ class SQLiteHistoryRepository:
             if schema_path.exists():
                 with open(schema_path, "r", encoding="utf-8") as f:
                     conn.executescript(f.read())
-            move_cols = {
-                row["name"]
-                for row in conn.execute("PRAGMA table_info(file_move_records)").fetchall()
-            }
-            if move_cols and "action" not in move_cols:
-                conn.execute(
-                    "ALTER TABLE file_move_records "
-                    "ADD COLUMN action TEXT NOT NULL DEFAULT 'move' "
-                    "CHECK (action IN ('move', 'copy'))"
-                )
+            for table, columns in self._COLUMN_MIGRATIONS.items():
+                existing = {
+                    row["name"]
+                    for row in conn.execute(f"PRAGMA table_info({table})").fetchall()
+                }
+                if not existing:
+                    continue
+                for column_name, column_def in columns:
+                    if column_name not in existing:
+                        conn.execute(
+                            f"ALTER TABLE {table} ADD COLUMN {column_name} {column_def}"
+                        )
             conn.commit()
 
     # For Shengrong (Core): Ingests discovered storage devices

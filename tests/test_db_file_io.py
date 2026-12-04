@@ -364,6 +364,64 @@ def test_existing_db_without_action_column_is_migrated(db_path):
     gc.collect()
 
 
+def test_existing_db_without_file_activity_gap_columns_is_migrated(db_path):
+    conn = sqlite3.connect(db_path)
+    conn.execute("""
+        CREATE TABLE file_activity (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            host_id TEXT NOT NULL,
+            file_id TEXT,
+            path TEXT,
+            device_id TEXT,
+            window_start_utc TEXT NOT NULL,
+            window_end_utc TEXT NOT NULL,
+            read_bytes INTEGER,
+            write_bytes INTEGER,
+            read_ops INTEGER,
+            write_ops INTEGER,
+            file_size_bytes INTEGER,
+            source TEXT NOT NULL
+        )
+    """)
+    conn.execute("""
+        INSERT INTO file_activity (
+            host_id, file_id, path, device_id,
+            window_start_utc, window_end_utc,
+            read_bytes, write_bytes, read_ops, write_ops,
+            file_size_bytes, source
+        ) VALUES (
+            'host-1', 'f-legacy', '/data/old.bin', 'sda',
+            '2026-11-25T12:00:00Z', '2026-11-25T12:01:00Z',
+            100, 10, 2, 1, 4096, 'linux_ebpf'
+        )
+    """)
+    conn.commit()
+    conn.close()
+
+    migrated = SQLiteHistoryRepository(db_path=db_path)
+    windows = migrated.query_file_activity_windows(
+        "2026-11-25T11:00:00Z", "2026-11-25T13:00:00Z"
+    )
+    assert len(windows) == 1
+    assert windows[0]["file_id"] == "f-legacy"
+    assert windows[0]["read_average_gap"] is None
+    assert windows[0]["write_average_gap"] is None
+
+    migrated.ingest_file_activity([activity(
+        path="/data/new.bin",
+        start="2026-11-25T12:02:00Z",
+        end="2026-11-25T12:03:00Z",
+    )])
+    windows = migrated.query_file_activity_windows(
+        "2026-11-25T11:00:00Z", "2026-11-25T13:00:00Z"
+    )
+    assert [w["path"] for w in windows] == ["/data/new.bin", "/data/old.bin"]
+    assert windows[0]["read_average_gap"] == 0.0
+    assert windows[0]["write_average_gap"] == 128.0
+    del migrated
+    gc.collect()
+
+
 # --------------------------------------------------------------------------- #
 # File activity windows (used by recommendations: last 60 minutes of activity)
 # --------------------------------------------------------------------------- #
