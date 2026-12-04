@@ -9,8 +9,6 @@ import os
 import uuid
 import subprocess
 
-from ..windows.file_operations import MoveResult
-
 logger = logging.getLogger(__name__)
 
 class CoreService:
