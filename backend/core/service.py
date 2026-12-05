@@ -82,7 +82,8 @@ class CoreService:
             try:
                 self.capabilities["file_level_pooling"] = bool(self.get_mergerfs_pool_device_ids())
                 self.capabilities["ssd_caching"] = self.capabilities["file_level_pooling"]
-            except (RuntimeError, OSError, subprocess.CalledProcessError):
+            except (RuntimeError, OSError, subprocess.CalledProcessError) as error:
+                logger.warning(f"Mergerfs capability error: {error}")
                 self.capabilities["file_level_pooling"] = False
                 self.capabilities["ssd_caching"] = False
         return self.capabilities
@@ -146,7 +147,11 @@ class CoreService:
             devices = self.agent.get_devices()
             host_id = None
             if isinstance(self.agent, LinuxAgentAdapter) and devices:
-                pool_ids = self.get_mergerfs_pool_device_ids()
+                try:
+                    pool_ids = self.get_mergerfs_pool_device_ids()
+                except(RuntimeError, OSError, ) as error:
+                    logger.warning(f"Mergerfs pool error: {error}")
+                    return []
                 devices = [device for device in devices if device["device_id"] in pool_ids]
                 if not devices:
                     logger.error("No matching mergerfs pool devices")
@@ -353,6 +358,9 @@ class CoreService:
             return {"progress": action.progress(), "is_running": action.is_running(), "result": result}
         else:
             #TODO might need to update
+            progress = action.progress
+            if progress != 100.0:
+                progress /= 100
             is_running = action._thread.is_alive()
             result = None
             error = action.error
@@ -364,7 +372,7 @@ class CoreService:
                 logger.error(f"File movement error: {result}")
             elif action.result is not None:
                 result = action.result.destination_path
-            return {"progress": action.progress, "is_running": is_running, "result": result}
+            return {"progress": progress, "is_running": is_running, "result": result}
 
 
     #Helper function
