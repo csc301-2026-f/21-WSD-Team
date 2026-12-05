@@ -16,6 +16,10 @@ import {
     isMoveErrorResult,
     resolveRecommendationMove
 } from "./recommendationMoveActions.js";
+import {
+    EMPTY_RECOMMENDATIONS_MESSAGE,
+    filterDisplayableRecommendations
+} from "./recommendationUtils.js";
 
 const container = document.getElementById("recommendations-container");
 const statusElement = document.getElementById("recommendations-status");
@@ -442,16 +446,8 @@ function showMessage(
 /* RECOMMENDATION RENDERING */
 
 function renderRecommendations(recommendations) {
-    if (!Array.isArray(recommendations)) {
-        throw new Error("Expected a list of recommendations.");
-    }
-
-    const validRecommendations = recommendations.filter(
-        recommendation =>
-            recommendation !== null &&
-            typeof recommendation === "object" &&
-            !Array.isArray(recommendation)
-    );
+    const validRecommendations =
+        filterDisplayableRecommendations(recommendations);
 
     currentRecommendations = validRecommendations;
     const previewModeMatches = modeSelect?.value !== "ssd_caching";
@@ -479,9 +475,7 @@ function renderRecommendations(recommendations) {
     container.replaceChildren();
 
     if (sortedRecommendations.length === 0) {
-        showMessage(
-            "No recommendations are currently available."
-        );
+        showMessage(EMPTY_RECOMMENDATIONS_MESSAGE);
 
         return 0;
     }
