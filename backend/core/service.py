@@ -149,13 +149,13 @@ class CoreService:
             if isinstance(self.agent, LinuxAgentAdapter) and devices:
                 try:
                     pool_ids = self.get_mergerfs_pool_device_ids()
-                except(RuntimeError, OSError, ) as error:
+                except(RuntimeError, OSError, subprocess.CalledProcessError) as error:
                     logger.warning(f"Mergerfs pool error: {error}")
                     return []
                 devices = [device for device in devices if device["device_id"] in pool_ids]
                 if not devices:
                     logger.error("No matching mergerfs pool devices")
-                    raise RuntimeError("No matching mergerfs pool devices")
+                    return []
             if devices:
                 host_id = devices[0].get("host_id")
             current = datetime.now(timezone.utc)
@@ -270,7 +270,8 @@ class CoreService:
                     raise RuntimeError("Recommended file not found")
                 mounts = self.get_mergerfs_pool_mounts().get(recommendation["target_device_id"], [])
                 if len(mounts) != 1:
-                    raise RuntimeError("Cannot determine destination mount")
+                    logger.error("Cannot determine destination mount")
+                    return None
                 destination_mount = mounts[0]
             else:
                 current = datetime.now(timezone.utc)
@@ -285,7 +286,8 @@ class CoreService:
                 mounts = next((device["mount_points"] for device in devices
                                if str(device["device_id"]) == str(recommendation["target_device_id"])), [])
                 if len(mounts) != 1:
-                    raise RuntimeError("Cannot determine destination mount")
+                    logger.error("Cannot determine destination mount")
+                    return None
                 destination_mount = mounts[0]
         move_id = str(uuid.uuid4())
         if isinstance(self.agent, LinuxAgentAdapter):
@@ -326,7 +328,8 @@ class CoreService:
                 raise RuntimeError("Recommended file not found")
             mounts = self.get_mergerfs_pool_mounts().get(recommendation["target_device_id"], [])
             if len(mounts) != 1:
-                raise RuntimeError("Cannot determine destination mount")
+                logger.error("Cannot determine destination mount")
+                return None
             destination_mount = mounts[0]
         copy_id = str(uuid.uuid4())
         copy_handle = self.agent.start_copy_file(file_path, destination_mount)
@@ -355,23 +358,20 @@ class CoreService:
             if isinstance(result, ErrorCode):
                 result = result.name
                 logger.error(f"File movement error: {result}")
-            return {"progress": action.progress(), "is_running": action.is_running(), "result": result}
+            progress = action.progress()
+            if progress != 100:
+                progress *= 100
+            return {"progress": progress, "is_running": action.is_running(), "result": result}
         else:
-            #TODO might need to update
             progress = action.progress
-            if progress != 100.0:
-                progress /= 100
-            is_running = action._thread.is_alive()
-            result = None
-            error = action.error
-            if error is not None:
-                try:
-                    result = error.code.name
-                except AttributeError:
-                    result = "MOVE_FAILED"
-                logger.error(f"File movement error: {result}")
-            elif action.result is not None:
-                result = action.result.destination_path
+            is_running = action.is_running()
+            result = action.result()
+            if result is not None:
+                if result.move_error is None:
+                    result = result.destination_path
+                else:
+                    result = result.move_error.code.name
+                    logger.error(f"File movement error: {result}")
             return {"progress": progress, "is_running": is_running, "result": result}
 
 

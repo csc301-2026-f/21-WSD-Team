@@ -103,6 +103,9 @@ def create_http_api(core_service):
         destination_mount = action.get("destination_mount")
         recommendation_id = action.get("recommendation_id")
         move_id = core_service.execute_movement(file_path, destination_mount, recommendation_id)
+        if move_id is None:
+            response = fail_response("INVALID_DESTINATION", "Cannot determine destination mount")
+            return jsonify(response)
         response = success_response(move_id)
         return jsonify(response)
 
@@ -113,6 +116,9 @@ def create_http_api(core_service):
         destination_mount = action.get("destination_mount")
         recommendation_id = action.get("recommendation_id")
         copy_id = core_service.execute_copy(file_path, destination_mount, recommendation_id)
+        if copy_id is None:
+            response = fail_response("INVALID_DESTINATION", "Cannot determine destination mount")
+            return jsonify(response)
         response = success_response(copy_id)
         return jsonify(response)
 
