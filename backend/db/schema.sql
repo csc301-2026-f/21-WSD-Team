@@ -121,12 +121,13 @@ CREATE TABLE IF NOT EXISTS file_subscriptions (
 CREATE INDEX IF NOT EXISTS idx_file_subscriptions_status
 ON file_subscriptions(status);
 
--- File Move Records & Execution Results (Tracks move lifecycle & resume state)
+-- File Move Records & Execution Results (Tracks move/copy lifecycle & resume state)
 CREATE TABLE IF NOT EXISTS file_move_records (
     move_id TEXT PRIMARY KEY,
     recommendation_id TEXT,
     host_id TEXT NOT NULL,
     file_id TEXT,
+    action TEXT NOT NULL DEFAULT 'move' CHECK (action IN ('move', 'copy')), -- 'move' or 'copy'
     source_path TEXT NOT NULL,
     target_path TEXT NOT NULL,
     source_device_id TEXT,
