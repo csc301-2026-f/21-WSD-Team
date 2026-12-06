@@ -123,14 +123,18 @@ function renderSummary(rows, observations = []) {
 
 function renderDetails(row) {
     const grid = document.getElementById("file-detail-grid");
+    const gridWindows = document.getElementById("file-detail-grid-windows");
     grid.replaceChildren();
+    gridWindows.replaceChildren();
     if (!row) {
         setText("file-detail-status", "Select a file with returned activity to inspect its details.");
+        setText("file-detail-status-windows", "Select a file with returned activity to inspect its details.");
         updateMoveControl();
         return;
     }
 
     setText("file-detail-status", row.path || row.name || "Selected file");
+    setText("file-detail-status-windows", row.path || row.name || "Selected file");
     const details = [
         ["Full path", row.path], ["File name", row.name], ["Host ID", row.hostId],
         ["File ID", row.fileId], ["Device ID", row.deviceId], ["Collection source", row.source],
@@ -157,13 +161,17 @@ function renderDetails(row) {
 }
 
 function updateMoveControl() {
+    const buttonWindows = document.getElementById("file-move-button-windows");
+    const destinationWindows = document.getElementById("file-move-destination-windows");
     const button = document.getElementById("file-move-button");
     const destination = document.getElementById("file-move-destination");
-    if (!button || !destination) return;
+    if ((!button || !destination) && (!buttonWindows || !destinationWindows)) return;
 
     const previewMode = isMockDataEnabled();
     button.disabled = fileMoveCapability === null || !selectedFile?.path || previewMode || activeMoveActionId !== null || moveRequestPending;
     destination.disabled = fileMoveCapability === null || previewMode || activeMoveActionId !== null || moveRequestPending;
+    buttonWindows.disabled = fileMoveCapability === null || !selectedFile?.path || previewMode || activeMoveActionId !== null || moveRequestPending;
+    destinationWindows.disabled = fileMoveCapability === null || previewMode || activeMoveActionId !== null || moveRequestPending;
 }
 
 function filteredRows() {
@@ -213,12 +221,16 @@ function renderTable() {
             }
             if (isMockDataEnabled()) {
                 setText("file-move-status", "Move actions are disabled while viewing mock preview data.");
+                setText("file-move-status-windows", "Move actions are disabled while viewing mock preview data.");
             } else if (fileMoveCapability === true) {
                 setText("file-move-status", "Selected live file. Enter a destination branch mount before starting a move.");
+                setText("file-move-status-windows", "Selected live file. Enter a destination branch mount before starting a move.");
             } else if (fileMoveCapability === false) {
                 setText("file-move-status", "The backend reports file movement unavailable. You can try the implemented route after confirming the move; its result may be incomplete.");
+                setText("file-move-status-windows", "The backend reports file movement unavailable. You can try the implemented route after confirming the move; its result may be incomplete.");
             } else {
                 setText("file-move-status", "Move availability is unknown; move requests remain disabled until the backend reports support.");
+                setText("file-move-status-windows", "Move availability is unknown; move requests remain disabled until the backend reports support.");
             }
         };
         tr.addEventListener("click", select);
@@ -413,6 +425,7 @@ async function pollMoveStatus(actionId) {
             : " Backend progress is unavailable.";
         if (action.is_running) {
             setText("file-move-status", `Move ${actionId} is running.${progress}`);
+            setText("file-move-status-windows", `Move ${actionId} is running.${progress}`);
             if (pageIsActive) movePollTimer = window.setTimeout(() => pollMoveStatus(actionId), 1000);
             return;
         }
@@ -421,15 +434,19 @@ async function pollMoveStatus(actionId) {
         const result = typeof action.result === "string" ? action.result : null;
         if (!result) {
             setText("file-move-status", `Move ${actionId} stopped without a result.${progress}`);
+            setText("file-move-status-windows", `Move ${actionId} stopped without a result.${progress}`);
         } else if (/^[A-Z][A-Z0-9_]+$/.test(result)) {
             setText("file-move-status", `Move ${actionId} ended with backend error ${result}.${progress}`);
+            setText("file-move-status-windows", `Move ${actionId} ended with backend error ${result}.${progress}`);
         } else {
             setText("file-move-status", `Move ${actionId} completed. Backend result: ${result}.${progress}`);
+            setText("file-move-status-windows", `Move ${actionId} completed. Backend result: ${result}.${progress}`);
             void refreshFileActivity();
         }
         updateMoveControl();
     } catch (error) {
         setText("file-move-status", `Could not check move ${actionId}: ${error.message}. Retrying shortly.`);
+        setText("file-move-status-windows", `Could not check move ${actionId}: ${error.message}. Retrying shortly.`);
         if (pageIsActive) movePollTimer = window.setTimeout(() => pollMoveStatus(actionId), 4000);
     }
 }
@@ -470,6 +487,48 @@ async function startFileMove() {
         void pollMoveStatus(actionId);
     } catch (error) {
         setText("file-move-status", `Move request failed: ${error.message}. No action ID was returned, so verify the file location before retrying.`);
+    } finally {
+        moveRequestPending = false;
+        updateMoveControl();
+    }
+}
+
+async function startFileMoveWindows() {
+    if (fileMoveCapability === null || !selectedFile?.path || isMockDataEnabled() || activeMoveActionId !== null || moveRequestPending) return;
+
+    const destination = document.getElementById("file-move-destination-windows").value.trim();
+    if (!destination) {
+        setText("file-move-status-windows", "Enter a destination path first.");
+        document.getElementById("file-move-destination-windows").focus();
+        return;
+    }
+    if (!isAbsolutePath(selectedFile.path) || !isAbsolutePath(destination)) {
+        setText("file-move-status-windows", "The selected file and destination path use absolute paths.");
+        return;
+    }
+
+    const capabilityWarning = fileMoveCapability === false
+        ? " The backend reports file movement unavailable; the request may fail or start without returning a trackable action ID. Verify the file location before any retry."
+        : "";
+    const confirmed = window.confirm(
+        `Move ${selectedFile.path} to ${destination}? The destination branch must already contain the matching parent directory.${capabilityWarning}`
+    );
+    if (!confirmed) return;
+
+    moveRequestPending = true;
+    setText("file-move-status-windows", "Sending the move request to the backend...");
+    updateMoveControl();
+    try {
+        const actionId = await executeFileMove(selectedFile.path, destination);
+        if (typeof actionId !== "string" || !actionId) {
+            throw new Error("The backend did not return a move action ID.");
+        }
+        activeMoveActionId = actionId;
+        setText("file-move-status-windows", `Move started with action ID ${actionId}. Checking progress...`);
+        updateMoveControl();
+        void pollMoveStatus(actionId);
+    } catch (error) {
+        setText("file-move-status-windows", `Move request failed: ${error.message}. No action ID was returned, so verify the file location before retrying.`);
     } finally {
         moveRequestPending = false;
         updateMoveControl();
@@ -581,6 +640,11 @@ async function loadCapabilities() {
                 : fileMoveCapability === false
                 ? "The backend reports file movement unavailable. The implemented move route can still be tried after confirmation; its result may be incomplete."
                 : "The backend did not report file movement support; move requests remain disabled.");
+            setText("file-move-status-windows", fileMoveCapability === true
+                ? "The backend reports file movement support. Starting a move changes the live storage system."
+                : fileMoveCapability === false
+                ? "The backend reports file movement unavailable. The implemented move route can still be tried after confirmation; its result may be incomplete."
+                : "The backend did not report file movement support; move requests remain disabled.");
             updateMoveControl();
         }
     } catch (error) {
@@ -588,6 +652,7 @@ async function loadCapabilities() {
             reportedCapability = null;
             fileMoveCapability = null;
             setText("file-move-status", `Could not determine move availability: ${error.message}. Move requests remain disabled.`);
+            setText("file-move-status-windows", `Could not determine move availability: ${error.message}. Move requests remain disabled.`);
             updateMoveControl();
         }
     }
@@ -614,6 +679,9 @@ async function changeDataSource() {
     setText("file-move-status", isMockDataEnabled()
         ? "Move actions are disabled while viewing mock preview data."
         : "Loading move availability from the backend...");
+    setText("file-move-status-windows", isMockDataEnabled()
+        ? "Move actions are disabled while viewing mock preview data."
+        : "Loading move availability from the backend...");
 
     if (!isMockDataEnabled()) await loadCapabilities();
     if (selectedGeneration !== modeGeneration) return;
@@ -635,6 +703,7 @@ async function initialize() {
         }
     });
     document.getElementById("file-move-button").addEventListener("click", startFileMove);
+    document.getElementById("file-move-button-windows").addEventListener("click", startFileMoveWindows);
     source.addEventListener("change", changeDataSource);
     search.addEventListener("input", renderTable);
     activityFilter.addEventListener("change", renderTable);
@@ -647,6 +716,36 @@ async function initialize() {
     const initialGeneration = modeGeneration;
     if (!isMockDataEnabled()) await loadCapabilities();
     if (initialGeneration === modeGeneration) await refreshFileActivity();
+}
+
+async function detectOperatingSystem() {
+    try {
+        const system = await getJson(''); //fill this in with path for CORE request
+        /*expected response: 
+        {
+            "status": "success",
+            "data": {
+                "os": "Windows" or "Linux"
+            }
+        }*/
+
+        const os = String(system.os || '').toLowerCase();
+
+        document.body.classList.toggle(
+            'windows',
+            os.includes('windows')
+        );
+
+        document.body.classList.toggle(
+            'linux',
+            os.includes('linux')
+        );
+
+    } catch (error) {
+        console.error('Unable to detect operating system:', error);
+
+        document.body.classList.remove('windows', 'linux');
+    }
 }
 
 initialize();
@@ -672,3 +771,4 @@ function handlePageHide() {
 
 document.addEventListener("visibilitychange", handleVisibilityChange);
 window.addEventListener("pagehide", handlePageHide, { once: true });
+document.addEventListener('DOMContentLoaded', detectOperatingSystem);
