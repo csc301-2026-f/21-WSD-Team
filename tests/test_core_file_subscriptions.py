@@ -571,14 +571,14 @@ def test_status_while_the_move_is_running(client, backend):
     backend.moves[0].fake_progress = 0.5
     body = client.get(f"/api/v1/actions/{move_id}").get_json()
     assert body["status"] == "success"
-    assert body["data"] == {"progress": 0.5, "is_running": True, "result": None}
+    assert body["data"] == {"progress": 50.0, "is_running": True, "result": None}
 
 
 def test_status_after_the_move_finished(client, backend):
     move_id = start_move(client)
     backend.moves[0].finish(os.path.join("/mnt/ssd", "movie.mkv"))
     data = client.get(f"/api/v1/actions/{move_id}").get_json()["data"]
-    assert data == {"progress": 1.0, "is_running": False,
+    assert data == {"progress": 100.0, "is_running": False,
                     "result": os.path.join("/mnt/ssd", "movie.mkv")}
 
 
