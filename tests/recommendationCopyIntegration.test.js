@@ -11,7 +11,16 @@ test("Algorithm 2 cache recommendations use confirmation and the shared action s
     assert.match(source, /getStatus: getFileActionStatus/);
     assert.match(source, /cancelAction: cancelFileAction/);
     assert.match(source, /data-cancel-copy-recommendation/);
-    assert.match(source, /progress reported by backend/);
+    const progressRenderer = source.slice(
+        source.indexOf("function updateActionProgressUI"),
+        source.indexOf("function updateRunningMoveAction")
+    );
+    assert.match(progressRenderer, /getDisplayMoveProgress\(state\.progress/);
+    assert.match(progressRenderer, /track\.setAttribute\("aria-valuenow", String\(progress\)\)/);
+    assert.match(progressRenderer, /fill\.style\.width = `\$\{progress\}%`/);
+    assert.match(progressRenderer, /value\.textContent = `\$\{progressLabel\}%`/);
+    assert.match(progressRenderer, /aria-valuetext/);
+    assert.match(progressRenderer, /simulated \?/);
 });
 
 test("copy UI distinguishes source-preserving cache copies from file moves and reports backend-confirmed completion", () => {
