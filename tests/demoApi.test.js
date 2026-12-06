@@ -40,6 +40,12 @@ test("demo APIs serve local recommendations and move lifecycle without contactin
         const cancelled = await api.getFileActionStatus(actionId);
         assert.equal(cancelled.is_running, false);
         assert.equal(cancelled.result, "MOVE_CANCELLED");
+
+        const cacheRecommendations = await api.getRecommendations("ssd_caching");
+        assert.equal(cacheRecommendations[0].action, "cache");
+        const copyId = await api.executeRecommendedFileCopy(cacheRecommendations[0].recommendation_id);
+        assert.match(copyId, /^demo-move-/);
+        assert.equal((await api.getFileActionStatus(copyId)).operation, "copy");
         assert.equal(fetchCount, 0);
     } finally {
         globalThis.fetch = originalFetch;

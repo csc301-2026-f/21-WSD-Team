@@ -3,6 +3,7 @@
 
 import {
     executeRecommendedFileMove,
+    executeRecommendedFileCopy,
     cancelFileAction,
     getCapabilities,
     getDevices,
@@ -49,10 +50,13 @@ let currentRecommendations = [];
 let currentFileActivity = [];
 let currentDevices = [];
 let fileMoveCapability = null;
+let ssdCachingCapability = null;
 let moveController = null;
+let copyController = null;
 let pendingMoveRecommendation = null;
 let pendingMoveIsDemo = false;
 let pendingMoveIsPreview = false;
+let pendingOperationController = null;
 let showMoveDemo = false;
 let demoMovePreviewed = false;
 const movementToasts = new Map();
@@ -208,6 +212,9 @@ async function loadMoveContext() {
     fileMoveCapability = typeof capabilities?.file_move === "boolean"
         ? capabilities.file_move
         : null;
+    ssdCachingCapability = typeof capabilities?.ssd_caching === "boolean"
+        ? capabilities.ssd_caching
+        : null;
     currentDevices = deviceResult.status === "fulfilled" && Array.isArray(deviceResult.value)
         ? deviceResult.value
         : [];
@@ -231,6 +238,35 @@ function destinationDriveName(recommendation) {
         : String(target.device_id);
 }
 
+function resolveRecommendationCopy(recommendation) {
+    if (recommendation?.mode !== "ssd_caching" || recommendation?.action !== "cache") {
+        return { available: false, reason: "This recommendation does not describe an SSD cache copy." };
+    }
+    if (typeof recommendation.recommendation_id !== "string" || !recommendation.recommendation_id) {
+        return { available: false, reason: "The recommendation has no action identifier." };
+    }
+    const simulated = isDemoModeEnabled() || recommendation.demoSample === true;
+    if (!simulated && ssdCachingCapability !== true) {
+        return {
+            available: false,
+            reason: ssdCachingCapability === false
+                ? "The backend does not report SSD caching copy prerequisites as available."
+                : "The backend has not confirmed SSD caching copy prerequisites."
+        };
+    }
+    if (!simulated && Array.isArray(recommendation.constraints) &&
+        recommendation.constraints.includes("cache_population_execution_not_confirmed")) {
+        return { available: false, reason: "The recommendation says cache population execution is not confirmed." };
+    }
+    const targetDevice = currentDevices.find(device =>
+        String(device.device_id) === String(recommendation.target_device_id)
+    );
+    if (!targetDevice) {
+        return { available: false, reason: "The recommended SSD is not present in current device data." };
+    }
+    return { available: true, targetDevice };
+}
+
 function showMovementToast(recommendation, type, detail = "") {
     if (!movementToastStack) return;
     const key = String(recommendation.recommendation_id);
@@ -244,27 +280,29 @@ function showMovementToast(recommendation, type, detail = "") {
     const fileName = recommendationFileName(recommendation);
     const destination = destinationDriveName(recommendation);
     const simulated = recommendation.demoSample === true || String(recommendation.recommendation_id).startsWith("demo-");
+    const isCopy = recommendation.mode === "ssd_caching" && recommendation.action === "cache";
+    const operation = isCopy ? "copy" : "move";
     const messages = simulated ? {
-        started: `Simulating a move for ${fileName}. No file will be moved.`,
-        completed: `Demo move completed for ${fileName}. No file was moved.`,
+        started: isCopy ? `Simulating an SSD cache copy for ${fileName}. No file will be copied.` : `Simulating a move for ${fileName}. No file will be moved.`,
+        completed: isCopy ? `Demo cache copy completed for ${fileName}. No file was copied; the source remains unchanged.` : `Demo move completed for ${fileName}. No file was moved.`,
         "cancel-requested": `Demo cancellation requested for ${fileName}.`,
-        "cancel-checking": `Checking the demo move result for ${fileName}.`,
-        cancelled: `Demo move cancelled for ${fileName}. No file was moved.`,
-        "cancel-rejected": `Could not cancel demo move for ${fileName}. ${detail || ""}`,
+        "cancel-checking": `Checking the demo ${operation} result for ${fileName}.`,
+        cancelled: isCopy ? `Demo cache copy cancelled for ${fileName}. No file was copied.` : `Demo move cancelled for ${fileName}. No file was moved.`,
+        "cancel-rejected": `Could not cancel demo ${operation} for ${fileName}. ${detail || ""}`,
         "cancel-error": `Demo cancellation failed for ${fileName}. ${detail || ""}`,
-        failed: `Demo move failed for ${fileName}. No file was moved.`,
+        failed: `Demo ${operation} failed for ${fileName}. No real file operation occurred.`,
         preview: `Demo preview for ${fileName}. No file was moved.`
     } : {
-        started: `Moving ${fileName} to ${destination}.`,
-        completed: `Successfully moved ${fileName} to ${destination}.`,
+        started: isCopy ? `Copying ${fileName} to ${destination}; the source file will remain in place.` : `Moving ${fileName} to ${destination}.`,
+        completed: isCopy ? `Copied ${fileName} to ${destination}; the source file remains in place.` : `Successfully moved ${fileName} to ${destination}.`,
         "cancel-requested": `Cancellation requested for ${fileName}. Waiting for backend confirmation.`,
         "cancel-checking": `Cancellation was not accepted immediately for ${fileName}; checking whether it already finished.`,
-        cancelled: `The backend reported cancellation for ${fileName}. Inspect the source and destination because cleanup status is not exposed.`,
-        "cancel-rejected": `Could not cancel ${fileName}; checking the move's final status. ${detail || ""}`,
-        "cancel-error": `Cancellation request failed for ${fileName}. The move is still being tracked. ${detail || ""}`,
+        cancelled: `The backend reported cancellation for ${fileName}. Inspect the source and destination because partial-copy cleanup status is not exposed.`,
+        "cancel-rejected": `Could not cancel ${fileName}; checking the ${operation}'s final status. ${detail || ""}`,
+        "cancel-error": `Cancellation request failed for ${fileName}. The ${operation} is still being tracked. ${detail || ""}`,
         failed: detail === "MOVE_CLEANUP_FAILED"
             ? `Move stopped, but WSD could not remove the partial destination for ${fileName}. Inspect both locations before retrying; the backend did not report the final source-file state.`
-            : `Failed to move ${fileName}.${detail ? ` ${detail}` : ""}`,
+            : `Failed to ${operation} ${fileName}.${detail ? ` ${detail}` : ""}`,
         preview: `Demo preview for ${fileName}. No file was moved.`
     };
     const message = messages[type] ?? `Could not confirm the move for ${fileName}.${detail ? ` ${detail}` : ""}`;
@@ -416,12 +454,126 @@ function renderMoveAction(card, recommendation) {
         valueLabel.dataset.progressValue = "true";
         progress.append(details, track, valueLabel);
         action.appendChild(progress);
-        updateMoveProgressUI(action, state);
+        updateActionProgressUI(action, state, "move");
     }
     card.appendChild(action);
 }
 
-function updateMoveProgressUI(action, state) {
+function renderCopyAction(card, recommendation) {
+    if (recommendation.mode !== "ssd_caching" || recommendation.action !== "cache") return;
+
+    const action = createElement("div", "recommendation-move-action");
+    action.dataset.copyActionFor = recommendation.recommendation_id;
+    const movement = resolveRecommendationCopy(recommendation);
+    const state = copyController?.getState(recommendation.recommendation_id);
+    const simulated = isDemoModeEnabled() || recommendation.demoSample === true ||
+        String(state?.actionId ?? "").startsWith("demo-move-");
+    const status = createElement("p", "recommendation-move-status");
+    let buttonLabel = movement.available ? "Copy to SSD Cache" : "Copy unavailable";
+    let buttonDisabled = !movement.available;
+    let statusText = movement.reason || "Review the recommended file and SSD, then confirm to copy. The original stays in place.";
+
+    if (state?.status === "starting") {
+        buttonLabel = "Starting copy…";
+        buttonDisabled = true;
+        statusText = simulated ? "Starting a local demo copy. No file will be copied." : "Sending the confirmed copy recommendation to CORE.";
+    } else if (state?.status === "running") {
+        buttonLabel = "Copying…";
+        buttonDisabled = true;
+        const checkError = state.statusError ? ` Status check failed; retrying: ${state.statusError}` : "";
+        const cancelStatus = state.cancelRequestStatus === "accepted"
+            ? " Cancellation was accepted; waiting for action status to confirm the result."
+            : state.cancelRequestStatus === "requesting"
+                ? " Sending cancellation request."
+                : state.cancelRequestStatus === "checking"
+                    ? " Checking the copy status."
+                    : state.cancelRequestStatus === "error"
+                        ? ` Cancellation request failed: ${state.cancelError || "unknown error"}. The copy is still being tracked.`
+                        : "";
+        statusText = simulated
+            ? `Demo cache copy ${state.actionId} is in progress. No real file is being copied.${cancelStatus}${checkError}`
+            : `Copy action ${state.actionId} is in progress. The source file remains in place.${cancelStatus}${checkError}`;
+    } else if (state?.status === "completed") {
+        buttonLabel = "Copy completed";
+        buttonDisabled = true;
+        statusText = simulated
+            ? "Demo cache copy completed. No real file was copied."
+            : `Backend confirmed the copy to ${state.result}; the source remains in place.`;
+    } else if (state?.status === "cancelled") {
+        buttonLabel = "Copy cancelled · inspect destination";
+        buttonDisabled = true;
+        statusText = simulated
+            ? "Demo copy cancelled. No real file was copied."
+            : "The backend reported cancellation, but did not report partial-copy cleanup. Inspect source and destination before retrying.";
+    } else if (state?.status === "failed") {
+        buttonLabel = "Copy failed · inspect destination";
+        buttonDisabled = true;
+        statusText = simulated
+            ? "Demo copy failure simulated. No real file was copied."
+            : `Copy failed or was not confirmed: ${state.error || "unknown result"}. Inspect the source and destination before retrying.`;
+    } else if (state?.status === "unknown") {
+        buttonLabel = "Copy status unknown";
+        buttonDisabled = true;
+        statusText = simulated
+            ? `Could not confirm the local demo copy: ${state.error}`
+            : `${state.error} Inspect the source and destination before retrying.`;
+    }
+
+    const button = createElement("button", "recommendation-move-button", buttonLabel);
+    button.type = "button";
+    button.disabled = buttonDisabled;
+    button.title = buttonDisabled ? statusText : "Review the source and destination, then confirm the cache copy.";
+    if (movement.available && !["starting", "running", "completed", "cancelled", "failed", "unknown"].includes(state?.status)) {
+        button.dataset.copyRecommendation = recommendation.recommendation_id;
+    }
+    status.textContent = statusText;
+    if (state?.status) status.dataset.state = state.status;
+    action.append(button, status);
+
+    if (state?.status === "running") {
+        const cancelButton = createElement(
+            "button",
+            "recommendation-move-cancel-button",
+            state.cancelInFlight ? "Requesting…"
+                : state.cancelRequestStatus === "accepted" || state.cancelRequestStatus === "checking"
+                    ? "Waiting…"
+                    : state.cancelRequestStatus === "error" ? "Retry cancel" : "Request cancellation"
+        );
+        cancelButton.type = "button";
+        cancelButton.disabled = state.cancelInFlight || state.cancelRequestStatus === "accepted" || state.cancelRequestStatus === "checking";
+        cancelButton.dataset.cancelCopyRecommendation = recommendation.recommendation_id;
+        cancelButton.setAttribute("aria-label", `Request cancellation of cache copy for ${recommendationFileName(recommendation)}`);
+        action.appendChild(cancelButton);
+
+        const fileName = recommendationFileName(recommendation);
+        const destination = destinationDriveName(recommendation);
+        const progress = createElement("div", "recommendation-move-progress");
+        const details = createElement("div", "recommendation-move-progress-details");
+        const fileLabel = createElement("span", "recommendation-move-progress-file", `Copying ${fileName}`);
+        fileLabel.title = fileName;
+        const destinationLabel = createElement("span", "recommendation-move-progress-destination", `To SSD cache · ${destination}`);
+        destinationLabel.title = destination;
+        details.append(fileLabel, destinationLabel);
+
+        const track = createElement("div", "recommendation-move-progress-track");
+        track.dataset.progressTrack = "true";
+        track.setAttribute("role", "progressbar");
+        track.setAttribute("aria-label", `Copying ${fileName} to SSD cache on ${destination}`);
+        track.setAttribute("aria-valuemin", "0");
+        track.setAttribute("aria-valuemax", "100");
+        const fill = createElement("span", "recommendation-move-progress-fill");
+        fill.dataset.progressFill = "true";
+        track.appendChild(fill);
+        const valueLabel = createElement("span", "recommendation-move-progress-value");
+        valueLabel.dataset.progressValue = "true";
+        progress.append(details, track, valueLabel);
+        action.appendChild(progress);
+        updateActionProgressUI(action, state, "copy");
+    }
+    card.appendChild(action);
+}
+
+function updateActionProgressUI(action, state, operation = "move") {
     const track = action.querySelector("[data-progress-track]");
     const fill = action.querySelector("[data-progress-fill]");
     const value = action.querySelector("[data-progress-value]");
@@ -430,10 +582,11 @@ function updateMoveProgressUI(action, state) {
     if (!track || !fill || !value || !status || !button) return false;
 
     const simulated = String(state.actionId ?? "").startsWith("demo-move-");
+    const verb = operation === "copy" ? "Copy" : "Move";
     const progress = getDisplayMoveProgress(state.progress, { isRunning: true });
     if (progress === null) {
         track.removeAttribute("aria-valuenow");
-        track.setAttribute("aria-valuetext", "Move in progress; percentage not reported");
+        track.setAttribute("aria-valuetext", `${verb} in progress; percentage not reported`);
         track.classList.add("is-indeterminate");
         fill.style.width = "35%";
         value.textContent = "Progress unavailable";
@@ -447,20 +600,23 @@ function updateMoveProgressUI(action, state) {
     }
 
     const checkError = state.statusError ? ` Status check failed; retrying: ${state.statusError}` : "";
+    const operationNoun = operation === "copy" ? "copy" : "move";
     const cancelStatus = state.cancelRequestStatus === "accepted"
         ? simulated
             ? " Demo cancellation is pending local confirmation."
-            : " Cancellation was accepted; waiting for the move status to confirm the result."
+            : ` Cancellation was accepted; waiting for the ${operationNoun} status to confirm the result.`
         : state.cancelRequestStatus === "requesting"
             ? simulated ? " Requesting local demo cancellation." : " Sending the cancellation request to the backend."
         : state.cancelRequestStatus === "checking"
-            ? simulated ? " Checking the local demo action status." : " The backend did not accept cancellation; checking the move status."
+            ? simulated ? " Checking the local demo action status." : ` The backend did not accept cancellation; checking the ${operationNoun} status.`
             : state.cancelRequestStatus === "error"
-                ? ` Cancellation request failed: ${state.cancelError || "unknown error"}. The ${simulated ? "demo action" : "move"} is still being tracked.`
+                ? ` Cancellation request failed: ${state.cancelError || "unknown error"}. The ${simulated ? "demo action" : operationNoun} is still being tracked.`
                 : "";
     status.textContent = simulated
-        ? `Demo move ${state.actionId} is in progress. No file is being moved.${cancelStatus}${checkError}`
-        : `Move action ${state.actionId} is in progress.${cancelStatus}${checkError}`;
+        ? operation === "copy"
+            ? `Demo cache copy ${state.actionId} is in progress. No real file is being copied.${cancelStatus}${checkError}`
+            : `Demo move ${state.actionId} is in progress. No file is being moved.${cancelStatus}${checkError}`
+        : `${verb} action ${state.actionId} is in progress.${cancelStatus}${checkError}`;
     return true;
 }
 
@@ -480,13 +636,34 @@ function updateRunningMoveAction(recommendationId, state) {
                 : state.cancelRequestStatus === "error" ? "Retry cancel" : "Request cancellation";
         cancelButton.disabled = state.cancelInFlight || state.cancelRequestStatus === "accepted" || state.cancelRequestStatus === "checking";
     }
-    return updateMoveProgressUI(action, state);
+    return updateActionProgressUI(action, state, "move");
+}
+
+function updateRunningCopyAction(recommendationId, state) {
+    const action = [...container.querySelectorAll("[data-copy-action-for]")]
+        .find(item => item.dataset.copyActionFor === recommendationId);
+    if (!action) return false;
+    const button = action.querySelector(".recommendation-move-button");
+    if (!button) return false;
+    button.textContent = "Copying…";
+    button.disabled = true;
+    const cancelButton = action.querySelector(".recommendation-move-cancel-button");
+    if (cancelButton) {
+        cancelButton.textContent = state.cancelInFlight ? "Requesting…"
+            : state.cancelRequestStatus === "accepted" || state.cancelRequestStatus === "checking"
+                ? "Waiting…"
+                : state.cancelRequestStatus === "error" ? "Retry cancel" : "Request cancellation";
+        cancelButton.disabled = state.cancelInFlight || state.cancelRequestStatus === "accepted" || state.cancelRequestStatus === "checking";
+    }
+    return updateActionProgressUI(action, state, "copy");
 }
 
 function openMoveConfirmation(recommendation, isDemo = false) {
     if (isDemo) {
         pendingMoveRecommendation = recommendation;
         pendingMoveIsDemo = true;
+        pendingOperationController = moveController;
+        confirmMoveButton.textContent = "Preview Move";
         moveDialogTitle.textContent = "Preview file move";
         moveDialogIntro.textContent = "This is a sample recommendation. Confirming will only preview the interaction; it will not send a request or move a file.";
         moveDialogWarning.textContent = "The source path and destination shown here are examples, not real storage locations.";
@@ -508,6 +685,8 @@ function openMoveConfirmation(recommendation, isDemo = false) {
     pendingMoveRecommendation = recommendation;
     pendingMoveIsDemo = false;
     pendingMoveIsPreview = isDemoModeEnabled() || recommendation.demoSample === true;
+    pendingOperationController = moveController;
+    confirmMoveButton.textContent = pendingMoveIsPreview ? "Simulate Move" : "Confirm Move";
     moveDialogTitle.textContent = pendingMoveIsPreview ? "Simulate file move" : "Confirm file move";
     moveDialogIntro.textContent = pendingMoveIsPreview
         ? "This is an interactive local demonstration using sample paths and data. No request will be sent and no file will be moved."
@@ -526,21 +705,56 @@ function openMoveConfirmation(recommendation, isDemo = false) {
     moveDialog.showModal();
 }
 
+function openCopyConfirmation(recommendation) {
+    const copy = resolveRecommendationCopy(recommendation);
+    if (!copy.available || !moveDialog) return;
+
+    pendingMoveRecommendation = recommendation;
+    pendingMoveIsDemo = false;
+    pendingMoveIsPreview = isDemoModeEnabled() || recommendation.demoSample === true;
+    pendingOperationController = copyController;
+    confirmMoveButton.textContent = pendingMoveIsPreview ? "Simulate Copy" : "Copy to SSD Cache";
+    moveDialogTitle.textContent = pendingMoveIsPreview ? "Simulate SSD cache copy" : "Confirm SSD cache copy";
+    moveDialogIntro.textContent = pendingMoveIsPreview
+        ? "This runs a local progress simulation only. No file is copied and no request is sent to the backend."
+        : "WSD will copy the recommended file to the target SSD and retain the original source file.";
+    moveDialogWarning.textContent = pendingMoveIsPreview
+        ? "The file path, target, and progress are demo data."
+        : "The backend resolves the source and target from the saved recommendation. The recommendation must still be available and the backend must support the copy operation.";
+    const file = getRecommendationFile(recommendation);
+    moveDialogName.textContent = recommendationFileName(recommendation);
+    moveDialogPath.textContent = file?.path || `Resolved by CORE from file ID ${recommendation.file_id ?? "unavailable"}`;
+    moveDialogDestination.textContent = destinationDriveName(recommendation);
+    if (pendingMoveIsPreview) {
+        moveDialogName.textContent = "large_video.mp4 (demo sample)";
+        moveDialogPath.textContent = "C:/Users/Demo/Documents/large_video.mp4";
+        moveDialogDestination.textContent = "D:/Cache (demo SSD)";
+    }
+    moveDialog.showModal();
+}
+
 function initializeMoveActions() {
-    moveController = createRecommendationMoveController({
-        execute: executeRecommendedFileMove,
-        getStatus: getFileActionStatus,
-        cancelAction: cancelFileAction,
-        onChange: (recommendationId, state) => {
-            if (state.status !== "running" || !updateRunningMoveAction(recommendationId, state)) {
-                renderRecommendations(currentRecommendations);
-            }
-            if (state.status === "completed" || state.status === "cancelled") {
-                void loadFileActivityLookup().then(() => renderRecommendations(currentRecommendations));
-            }
-        },
-        onToast: ({ type, recommendation, message }) => showMovementToast(recommendation, type, message)
-    });
+    function createController(execute, operation) {
+        return createRecommendationMoveController({
+            execute,
+            getStatus: getFileActionStatus,
+            cancelAction: cancelFileAction,
+            operation,
+            onChange: (recommendationId, state) => {
+                const updated = operation === "copy"
+                    ? updateRunningCopyAction(recommendationId, state)
+                    : updateRunningMoveAction(recommendationId, state);
+                if (state.status !== "running" || !updated) renderRecommendations(currentRecommendations);
+                if (state.status === "completed" || state.status === "cancelled") {
+                    void loadFileActivityLookup().then(() => renderRecommendations(currentRecommendations));
+                }
+            },
+            onToast: ({ type, recommendation, message }) => showMovementToast(recommendation, type, message)
+        });
+    }
+
+    moveController = createController(executeRecommendedFileMove, "move");
+    copyController = createController(executeRecommendedFileCopy, "copy");
 
     container.addEventListener("click", event => {
         const demoButton = event.target.closest?.("[data-demo-move]");
@@ -553,27 +767,44 @@ function initializeMoveActions() {
             void moveController?.cancel(cancelButton.dataset.cancelMoveRecommendation);
             return;
         }
+        const cancelCopyButton = event.target.closest?.("[data-cancel-copy-recommendation]");
+        if (cancelCopyButton) {
+            void copyController?.cancel(cancelCopyButton.dataset.cancelCopyRecommendation);
+            return;
+        }
         const button = event.target.closest?.("[data-move-recommendation]");
-        if (!button) return;
+        if (button) {
+            const recommendation = currentRecommendations.find(item =>
+                item.recommendation_id === button.dataset.moveRecommendation
+            );
+            if (recommendation) openMoveConfirmation(recommendation);
+            return;
+        }
+        const copyButton = event.target.closest?.("[data-copy-recommendation]");
+        if (!copyButton) return;
         const recommendation = currentRecommendations.find(item =>
-            item.recommendation_id === button.dataset.moveRecommendation
+            item.recommendation_id === copyButton.dataset.copyRecommendation
         );
-        if (recommendation) openMoveConfirmation(recommendation);
+        if (recommendation) openCopyConfirmation(recommendation);
     });
     cancelMoveButton?.addEventListener("click", () => moveDialog.close());
     moveDialog?.addEventListener("close", () => {
         pendingMoveRecommendation = null;
         pendingMoveIsDemo = false;
         pendingMoveIsPreview = false;
+        pendingOperationController = null;
+        if (confirmMoveButton) confirmMoveButton.textContent = "Confirm Move";
     });
     confirmMoveButton?.addEventListener("click", () => {
         const recommendation = pendingMoveRecommendation;
-        if (!recommendation || !moveController) return;
+        const controller = pendingOperationController;
+        if (!recommendation || !controller) return;
         const isDemo = pendingMoveIsDemo;
         const isPreview = pendingMoveIsPreview;
         pendingMoveRecommendation = null;
         pendingMoveIsDemo = false;
         pendingMoveIsPreview = false;
+        pendingOperationController = null;
         moveDialog.close();
         if (isDemo) {
             demoMovePreviewed = true;
@@ -582,10 +813,10 @@ function initializeMoveActions() {
             return;
         }
         if (isPreview) {
-            void moveController.start(recommendation);
+            void controller.start(recommendation);
             return;
         }
-        void moveController.start(recommendation);
+        void controller.start(recommendation);
     });
 
     moveDemoButton?.addEventListener("click", () => {
@@ -600,18 +831,25 @@ function initializeMoveActions() {
     demoReset?.addEventListener("click", () => {
         resetDemoMove();
         moveController.resetDemoActions();
+        copyController.resetDemoActions();
         renderRecommendations(currentRecommendations);
         if (demoStatus) demoStatus.textContent = "Demo movement reset. Sample recommendation is ready.";
     });
 
     document.addEventListener("visibilitychange", () => {
-        if (document.hidden) moveController.pause();
-        else moveController.resume();
+        if (document.hidden) {
+            moveController.pause();
+            copyController.pause();
+        } else {
+            moveController.resume();
+            copyController.resume();
+        }
     });
-    window.addEventListener("pagehide", () => moveController.pause());
-    window.addEventListener("pageshow", () => moveController.resume());
+    window.addEventListener("pagehide", () => { moveController.pause(); copyController.pause(); });
+    window.addEventListener("pageshow", () => { moveController.resume(); copyController.resume(); });
     window.addEventListener("beforeunload", () => {
         moveController.dispose();
+        copyController.dispose();
         for (const entry of movementToasts.values()) {
             window.clearTimeout(entry.dismissTimer);
             window.clearTimeout(entry.removeTimer);
@@ -782,6 +1020,7 @@ function renderRecommendations(recommendations) {
         );
 
         renderMoveAction(card, recommendation);
+        renderCopyAction(card, recommendation);
 
         container.appendChild(card);
     }
@@ -955,8 +1194,9 @@ if (!container || !statusElement || !refreshButton || !modeSelect) {
         const action = getDemoAction();
         if (!action || !["running", "cancelling"].includes(action.status)) return;
         const recommendation = currentRecommendations.find(item => item.recommendation_id === action.recommendationId);
-        const current = recommendation && moveController.getState(recommendation.recommendation_id);
-        if (recommendation && current?.status !== "starting") moveController.adopt(recommendation, action.actionId);
+        const controller = action.operation === "copy" ? copyController : moveController;
+        const current = recommendation && controller.getState(recommendation.recommendation_id);
+        if (recommendation && current?.status !== "starting") controller.adopt(recommendation, action.actionId);
     }
     syncDemoControls(isDemoModeEnabled());
     subscribeDemoMode(enabled => {
@@ -970,8 +1210,8 @@ if (!container || !statusElement || !refreshButton || !modeSelect) {
         if (demoStatus) {
             const action = getDemoAction();
             demoStatus.textContent = action
-                ? `Demo movement: ${action.status}. No real file operation is performed.`
-                : "Demo controls are ready. Simulations are local and do not move files.";
+                ? `Demo ${action.operation === "copy" ? "cache copy" : "movement"}: ${action.status}. No real file operation is performed.`
+                : "Demo controls are ready. Simulations are local and do not move or copy files.";
         }
         renderRecommendations(currentRecommendations);
     });

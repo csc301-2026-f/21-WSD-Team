@@ -1201,6 +1201,8 @@ button:disabled { cursor: not-allowed; opacity: .6; }
         grid-template-columns: minmax(0, 1fr);
         row-gap: 5px;
     }
+    .move-confirmation-actions { flex-direction: column-reverse; }
+    .move-confirmation-actions button { width: 100%; }
 }
 .implementation-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; }
 .implementation-item { padding: 16px; border: 1px solid #dce4e9; border-radius: 8px; background: #f8fafb; }

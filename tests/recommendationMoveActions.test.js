@@ -318,6 +318,22 @@ test("cancellation API errors keep polling and restore the request control for r
     controller.dispose();
 });
 
+test("copy controller uses copy-specific action labels and keeps request failures unconfirmed", async () => {
+    const controller = createRecommendationMoveController({
+        operation: "copy",
+        execute: async () => { throw new Error("NOT_FOUND: Endpoint Not Found (HTTP 404)"); },
+        getStatus: async () => ({ progress: null, is_running: false, result: null })
+    });
+
+    await controller.start({ recommendation_id: "rec-copy-1" });
+    const state = controller.getState("rec-copy-1");
+    assert.equal(state.status, "unknown");
+    assert.match(state.error, /No copy action ID was returned/);
+    assert.match(state.error, /NOT_FOUND: Endpoint Not Found/);
+    assert.doesNotMatch(state.error, /No move action ID/);
+    controller.dispose();
+});
+
 test("accepted cancellation keeps polling through status failures until a terminal result arrives", async () => {
     const timers = [];
     let statusCalls = 0;

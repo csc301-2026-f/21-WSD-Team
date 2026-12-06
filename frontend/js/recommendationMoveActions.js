@@ -83,6 +83,7 @@ export function createRecommendationMoveController({
     execute,
     getStatus,
     cancelAction = null,
+    operation = "move",
     onChange = () => {},
     onToast = () => {},
     schedule = (callback, delay) => window.setTimeout(callback, delay),
@@ -91,6 +92,7 @@ export function createRecommendationMoveController({
     retryIntervalMs = 4000,
     maxStatusCheckFailures = 8
 }) {
+    const operationLabel = operation === "copy" ? "copy" : "move";
     const states = new Map();
     let paused = false;
     let disposed = false;
@@ -136,7 +138,7 @@ export function createRecommendationMoveController({
                     onToast({
                         type: "cancel-rejected",
                         recommendation: state.recommendation,
-                        message: "The backend reports that this move is still running."
+                        message: `The backend reports that this ${operationLabel} is still running.`
                     });
                 }
                 publish(recommendationId);
@@ -154,7 +156,7 @@ export function createRecommendationMoveController({
                 onToast({ type: "completed", recommendation: state.recommendation, result: state.result });
             } else if (!state.result && state.cancelRequestStatus === "accepted") {
                 state.status = "unknown";
-                state.error = "The action stopped after the cancellation request, but the backend returned no final result to confirm cancellation.";
+                state.error = `The ${operationLabel} stopped after the cancellation request, but the backend returned no final result to confirm cancellation.`;
                 onToast({ type: "unknown", recommendation: state.recommendation, message: state.error });
             } else {
                 state.status = "failed";
@@ -170,7 +172,7 @@ export function createRecommendationMoveController({
                 .includes(state.cancelRequestStatus);
             if (state.statusCheckFailures >= maxStatusCheckFailures && !cancellationOutcomePending) {
                 state.status = "unknown";
-                state.error = "Could not confirm the move status after repeated checks.";
+                state.error = `Could not confirm the ${operationLabel} status after repeated checks.`;
                 onToast({ type: "unknown", recommendation: state.recommendation, message: state.error });
             }
             publish(recommendationId);
@@ -211,7 +213,7 @@ export function createRecommendationMoveController({
         try {
             const actionId = await execute(recommendationId);
             if (typeof actionId !== "string" || !actionId) {
-                throw new Error("The backend did not return a move action ID.");
+                throw new Error(`The backend did not return a ${operationLabel} action ID.`);
             }
             state.actionId = actionId;
             state.status = "running";
@@ -222,7 +224,7 @@ export function createRecommendationMoveController({
         } catch (error) {
             state.status = "unknown";
             const detail = error instanceof Error ? error.message : String(error);
-            state.error = `No action ID was returned. The move may have started; verify the file location before retrying. ${detail}`;
+            state.error = `No ${operationLabel} action ID was returned. The operation may have started; verify the source and destination before retrying. ${detail}`;
             onToast({ type: "unknown", recommendation, message: state.error });
             publish(recommendationId);
             return false;
@@ -282,7 +284,7 @@ export function createRecommendationMoveController({
                     recommendation: state.recommendation,
                     message: accepted
                         ? "Cancellation was accepted; waiting for the final action status."
-                        : "Cancellation was not accepted; checking whether the move already finished."
+                        : `Cancellation was not accepted; checking whether the ${operationLabel} already finished.`
                 });
                 publish(recommendationId);
                 clearTimer(state);
@@ -299,7 +301,7 @@ export function createRecommendationMoveController({
                 });
                 publish(recommendationId);
                 // Keep polling the original action: a failed cancel call says nothing
-                // about whether the file move itself is still running.
+                // about whether the file operation itself is still running.
                 clearTimer(state);
                 void poll(recommendationId, state.actionId);
                 return false;

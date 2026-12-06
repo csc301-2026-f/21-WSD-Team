@@ -4,6 +4,7 @@ import {
     createFileSubscription,
     deleteFileSubscription,
     executeFileMove,
+    executeRecommendedFileCopy,
     executeRecommendedFileMove,
     getCapabilities,
     getDevices,
@@ -25,6 +26,7 @@ test("frontend API calls match the implemented Flask request contracts", async (
         calls.push({ url, options });
         let data = [];
         if (url === "/api/v1/actions/execute") data = "move-1";
+        if (url === "/api/v1/actions/copy") data = "copy-1";
         if (url === "/api/v1/actions/move-1") {
             data = { progress: 0.5, is_running: true, result: null };
         }
@@ -56,6 +58,7 @@ test("frontend API calls match the implemented Flask request contracts", async (
         await deleteFileSubscription("/data/file.txt");
         await executeFileMove("/pool/file.txt", "/mnt/ssd");
         await executeRecommendedFileMove("rec-raid0-001");
+        await executeRecommendedFileCopy("rec-ssd-001");
         await getFileActionStatus("move-1");
 
         assert.deepEqual(calls.map(call => [call.options.method ?? "GET", call.url]), [
@@ -73,6 +76,7 @@ test("frontend API calls match the implemented Flask request contracts", async (
             ["DELETE", "/api/v1/files/subscriptions"],
             ["POST", "/api/v1/actions/execute"],
             ["POST", "/api/v1/actions/execute"],
+            ["POST", "/api/v1/actions/copy"],
             ["GET", "/api/v1/actions/move-1"]
         ]);
 
@@ -85,7 +89,10 @@ test("frontend API calls match the implemented Flask request contracts", async (
         assert.deepEqual(JSON.parse(calls[13].options.body), {
             recommendation_id: "rec-raid0-001"
         });
-        for (const index of [10, 11, 12, 13]) {
+        assert.deepEqual(JSON.parse(calls[14].options.body), {
+            recommendation_id: "rec-ssd-001"
+        });
+        for (const index of [10, 11, 12, 13, 14]) {
             assert.equal(calls[index].options.headers["Content-Type"], "application/json");
         }
     } finally {
@@ -108,6 +115,34 @@ test("API errors preserve backend codes and messages", async () => {
 
     try {
         await assert.rejects(getDevices(), /INVALID_REQUEST: Missing parameter \(HTTP 400\)/);
+    } finally {
+        globalThis.fetch = originalFetch;
+    }
+});
+
+test("recommended copy initiation preserves backend failures", async () => {
+    const originalFetch = globalThis.fetch;
+    globalThis.fetch = async (url, options) => {
+        assert.equal(url, "/api/v1/actions/copy");
+        assert.equal(options.method, "POST");
+        assert.deepEqual(JSON.parse(options.body), { recommendation_id: "rec-ssd-001" });
+        return {
+            ok: false,
+            status: 404,
+            json: async () => ({
+                status: "error",
+                data: null,
+                error: { code: "NOT_FOUND", message: "Endpoint Not Found" }
+            })
+        };
+    };
+
+    try {
+        setMockDataEnabled(false);
+        await assert.rejects(
+            executeRecommendedFileCopy("rec-ssd-001"),
+            /NOT_FOUND: Endpoint Not Found \(HTTP 404\)/
+        );
     } finally {
         globalThis.fetch = originalFetch;
     }

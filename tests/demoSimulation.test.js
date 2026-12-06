@@ -33,6 +33,24 @@ test("demo move reports progress from 0 to completion over 24 seconds", () => {
     assert.equal(simulation.getAction().fileSizeBytes, DEMO_FILE_SIZE_BYTES);
 });
 
+test("demo SSD cache copy uses progress simulation and leaves source data untouched", () => {
+    const storage = memoryStorage();
+    let now = 1_000;
+    const simulation = createDemoSimulation({ storage, now: () => now });
+    const actionId = simulation.startCopy({ recommendationId: "demo-cache-recommendation" });
+    const running = simulation.getAction();
+
+    assert.equal(running.operation, "copy");
+    assert.equal(running.sourcePath, "C:/Users/Demo/Documents/large_video.mp4");
+    assert.equal(running.destinationPath, "D:/Cache/large_video.mp4");
+    assert.equal(simulation.getStatus(actionId).progress, 0);
+    now += DEMO_MOVE_DURATION_MS;
+    const completed = simulation.getStatus(actionId);
+    assert.equal(completed.is_running, false);
+    assert.equal(completed.operation, "copy");
+    assert.equal(completed.result, "D:/Cache/large_video.mp4");
+});
+
 test("small-progress scenario starts at 0.5 percent", () => {
     const simulation = createDemoSimulation({ storage: memoryStorage(), now: () => 5_000 });
     simulation.setScenario("small-progress");

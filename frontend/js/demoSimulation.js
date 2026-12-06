@@ -86,7 +86,7 @@ export function createDemoSimulation({
         return { ...action };
     }
 
-    function startMove({ sourcePath = DEMO_SOURCE_PATH, destinationMount = "D:/Transferred", recommendationId = "demo-recommendation-video" } = {}) {
+    function startMove({ sourcePath = DEMO_SOURCE_PATH, destinationMount = "D:/Transferred", recommendationId = "demo-recommendation-video", operation = "move" } = {}) {
         const current = getAction();
         if (current && ["running", "cancelling"].includes(current.status)) {
             throw new Error("A demo movement is already running.");
@@ -99,6 +99,7 @@ export function createDemoSimulation({
         const action = {
             actionId: `${DEMO_ACTION_PREFIX}${now()}-${++sequence}`,
             recommendationId,
+            operation,
             sourcePath: DEMO_SOURCE_PATH,
             destinationPath: DEMO_DESTINATION_PATH,
             fileSizeBytes: DEMO_FILE_SIZE_BYTES,
@@ -117,6 +118,15 @@ export function createDemoSimulation({
         return action.actionId;
     }
 
+    function startCopy({ recommendationId = "demo-cache-recommendation" } = {}) {
+        return startMove({
+            sourcePath: DEMO_SOURCE_PATH,
+            destinationMount: "D:/Cache",
+            recommendationId,
+            operation: "copy"
+        });
+    }
+
     function getStatus(actionId) {
         const action = getAction(actionId);
         if (!action) throw new Error("The requested demo action no longer exists.");
@@ -125,6 +135,7 @@ export function createDemoSimulation({
             progress: action.status === "running" ? progressAt(action) : action.progress,
             is_running: running,
             result: action.result,
+            operation: action.operation ?? "move",
             demo: true,
             status: action.status
         };
@@ -146,7 +157,7 @@ export function createDemoSimulation({
         write(ACTION_KEY, null);
     }
 
-    return { getAction, startMove, getStatus, cancel, reset, getScenario: scenario, setScenario };
+    return { getAction, startMove, startCopy, getStatus, cancel, reset, getScenario: scenario, setScenario };
 }
 
 function dispatchSimulationChange() {
@@ -166,6 +177,7 @@ export const demoSimulation = createDemoSimulation({ notify: dispatchSimulationC
 
 export const getDemoAction = () => demoSimulation.getAction();
 export const startDemoMove = options => demoSimulation.startMove(options);
+export const startDemoCopy = options => demoSimulation.startCopy(options);
 export const getDemoActionStatus = actionId => demoSimulation.getStatus(actionId);
 export const cancelDemoAction = actionId => demoSimulation.cancel(actionId);
 export const resetDemoMove = () => demoSimulation.reset();

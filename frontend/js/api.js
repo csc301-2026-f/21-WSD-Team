@@ -19,6 +19,7 @@ import {
     DEMO_ACTION_PREFIX,
     cancelDemoAction,
     getDemoActionStatus,
+    startDemoCopy,
     startDemoMove
 } from "./demoSimulation.js";
 
@@ -247,6 +248,15 @@ export async function executeFileMove(filePath, destinationMount) {
 export async function executeRecommendedFileMove(recommendationId) {
     if (isDemoModeEnabled()) return startDemoMove({ recommendationId });
     return getJson("/api/v1/actions/execute", withActionTimeout({
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ recommendation_id: recommendationId })
+    }));
+}
+
+export async function executeRecommendedFileCopy(recommendationId) {
+    if (isDemoModeEnabled()) return startDemoCopy({ recommendationId });
+    return getJson("/api/v1/actions/copy", withActionTimeout({
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ recommendation_id: recommendationId })

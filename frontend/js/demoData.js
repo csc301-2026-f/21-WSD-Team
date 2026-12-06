@@ -39,15 +39,15 @@ function recommendation(mode) {
         return {
             recommendation_id: "demo-cache-recommendation",
             mode: "ssd_caching",
-            action: "none",
-            file_id: null,
-            source_device_id: null,
-            target_device_id: null,
-            reason: "A simulated SSD cache policy recommends retaining frequently accessed files on fast storage.",
+            action: "cache",
+            file_id: "demo-large-video",
+            source_device_id: "disk_123",
+            target_device_id: "disk_456",
+            reason: "Demo only: simulate copying a frequently accessed file to an SSD cache while retaining the source.",
             created_at_utc: now,
-            requires_approval: false,
+            requires_approval: true,
             estimated_benefit: null,
-            constraints: ["Demo recommendation only; no cache routing or storage configuration occurs."],
+            constraints: ["Demo copy only; no real file is copied and no cache is activated."],
             demoSample: true
         };
     }
@@ -110,25 +110,44 @@ export function getDemoFileActivity() {
     const bytesPerMs = DEMO_FILE_SIZE_BYTES / DEMO_MOVE_DURATION_MS;
     const bytesInWindow = Math.round(bytesPerMs * activeMs);
     const ops = Math.floor(bytesInWindow / (1024 * 1024));
-    const completed = action.status === "completed";
-    const path = completed ? action.destinationPath : action.sourcePath;
     if (activeMs > 0) {
-        baseline.push({
-            host_id: "host_demo",
-            file_id: "demo-large-video",
-            path,
-            device_id: completed ? "disk_456" : "disk_123",
-            read_bytes: bytesInWindow,
-            write_bytes: bytesInWindow,
-            read_ops: ops,
-            write_ops: ops,
-            file_size_bytes: DEMO_FILE_SIZE_BYTES,
+        const window = {
             window_start_utc: new Date(startMs).toISOString(),
             window_end_utc: new Date(endMs).toISOString(),
-            timestamp_utc: now.toISOString(),
-            source: "demo:simulated-move",
-            process_name: "demo-copy.exe"
-        });
+            timestamp_utc: now.toISOString()
+        };
+        if (action.operation === "copy") {
+            baseline.push({
+                host_id: "host_demo", file_id: "demo-large-video",
+                path: action.sourcePath, device_id: "disk_123",
+                read_bytes: bytesInWindow, write_bytes: 0,
+                read_ops: ops, write_ops: 0, file_size_bytes: DEMO_FILE_SIZE_BYTES,
+                ...window, source: "demo:simulated-cache-copy", process_name: "demo-cache-copy.exe"
+            });
+            baseline.push({
+                host_id: "host_demo", file_id: "demo-large-video-cache-copy",
+                path: action.destinationPath, device_id: "disk_456",
+                read_bytes: 0, write_bytes: bytesInWindow,
+                read_ops: 0, write_ops: ops, file_size_bytes: DEMO_FILE_SIZE_BYTES,
+                ...window, source: "demo:simulated-cache-copy", process_name: "demo-cache-copy.exe"
+            });
+        } else {
+            const completed = action.status === "completed";
+            baseline.push({
+                host_id: "host_demo",
+                file_id: "demo-large-video",
+                path: completed ? action.destinationPath : action.sourcePath,
+                device_id: completed ? "disk_456" : "disk_123",
+                read_bytes: bytesInWindow,
+                write_bytes: bytesInWindow,
+                read_ops: ops,
+                write_ops: ops,
+                file_size_bytes: DEMO_FILE_SIZE_BYTES,
+                ...window,
+                source: "demo:simulated-move",
+                process_name: "demo-copy.exe"
+            });
+        }
     }
     return baseline;
 }
