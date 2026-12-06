@@ -1,28 +1,37 @@
 // SPDX-FileCopyrightText: 2026 Wise Storage Director contributors
 // SPDX-License-Identifier: GPL-3.0-only
 import {
-    mockDevices,
-    getMockMetrics,
-    getMockProcesses,
-    getMockProcessHistory,
-    getMockFileActivity
+    getMockProcessHistory
 } from "./mockData.js";
+import { isDemoModeEnabled, setDemoModeEnabled } from "./demoMode.js";
+import {
+    addDemoSubscription,
+    getDemoCapabilities,
+    getDemoDevices,
+    getDemoFileActivity,
+    getDemoMetrics,
+    getDemoProcesses,
+    getDemoRecommendations,
+    getDemoSubscriptions,
+    removeDemoSubscription
+} from "./demoData.js";
+import {
+    DEMO_ACTION_PREFIX,
+    cancelDemoAction,
+    getDemoActionStatus,
+    startDemoCopy,
+    startDemoMove
+} from "./demoSimulation.js";
 
 // Flask backend address from backend/main.py.
 const API_BASE_URL = "";
 
-// Default data mode for device, process, and file activity APIs. The File I/O
-// page can switch this shared API setting for its current page session.
-// Recommendations always use the real Flask backend.
-const USE_MOCK_DATA = false;
-let mockDataEnabled = USE_MOCK_DATA;
-
 export function isMockDataEnabled() {
-    return mockDataEnabled;
+    return isDemoModeEnabled();
 }
 
 export function setMockDataEnabled(enabled) {
-    mockDataEnabled = Boolean(enabled);
+    return setDemoModeEnabled(enabled);
 }
 
 /* SHARED API REQUEST FUNCTION */
@@ -76,7 +85,7 @@ function withActionTimeout(options = {}) {
 
 export async function getDevices() {
     if (isMockDataEnabled()) {
-        return mockDevices;
+        return getDemoDevices();
     }
 
     return getJson("/api/v1/devices");
@@ -86,7 +95,7 @@ export async function getDevices() {
 
 export async function getLatestMetrics() {
     if (isMockDataEnabled()) {
-        return getMockMetrics();
+        return getDemoMetrics();
     }
 
     return getJson("/api/v1/metrics/latest");
@@ -96,7 +105,7 @@ export async function getLatestMetrics() {
 
 export async function getLatestProcesses() {
     if (isMockDataEnabled()) {
-        return getMockProcesses();
+        return getDemoProcesses();
     }
 
     return getJson("/api/v1/processes/latest");
@@ -136,12 +145,8 @@ export async function getProcessHistory({
 
 /* RECOMMENDATIONS */
 
-/*
- * Recommendations always use Flask.
- * They are not affected by USE_MOCK_DATA.
- */
-
 export async function getRecommendations(mode) {
+    if (isDemoModeEnabled()) return getDemoRecommendations(mode);
     const params = new URLSearchParams();
 
     if (mode) {
@@ -165,6 +170,7 @@ export async function getRecommendations(mode) {
  */
 
 export async function refreshRecommendations(mode) {
+    if (isDemoModeEnabled()) return getDemoRecommendations(mode || "raid0");
     const params = new URLSearchParams();
 
     if (mode) {
@@ -184,6 +190,7 @@ export async function refreshRecommendations(mode) {
 /* BACKEND CAPABILITIES */
 
 export async function getCapabilities() {
+    if (isDemoModeEnabled()) return getDemoCapabilities();
     return getJson("/api/v1/capabilities");
 }
 
@@ -191,7 +198,7 @@ export async function getCapabilities() {
 
 export async function getLatestFileActivity() {
     if (isMockDataEnabled()) {
-        return getMockFileActivity();
+        return getDemoFileActivity();
     }
 
     return getJson("/api/v1/files/activity/latest");
@@ -202,10 +209,12 @@ export async function getLatestFileActivity() {
 const subscriptionPath = "/api/v1/files/subscriptions";
 
 export async function getFileSubscriptions() {
+    if (isDemoModeEnabled()) return getDemoSubscriptions();
     return getJson(subscriptionPath);
 }
 
 export async function createFileSubscription(path) {
+    if (isDemoModeEnabled()) return addDemoSubscription(path);
     return getJson(subscriptionPath, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
@@ -214,6 +223,7 @@ export async function createFileSubscription(path) {
 }
 
 export async function deleteFileSubscription(path) {
+    if (isDemoModeEnabled()) return removeDemoSubscription(path);
     return getJson(subscriptionPath, {
         method: "DELETE",
         headers: { "Content-Type": "application/json" },
@@ -224,6 +234,7 @@ export async function deleteFileSubscription(path) {
 /* MERGERFS FILE MOVE ACTIONS */
 
 export async function executeFileMove(filePath, destinationMount) {
+    if (isDemoModeEnabled()) return startDemoMove({ sourcePath: filePath, destinationMount });
     return getJson("/api/v1/actions/execute", withActionTimeout({
         method: "POST",
         headers: { "Content-Type": "application/json" },
@@ -235,6 +246,7 @@ export async function executeFileMove(filePath, destinationMount) {
 }
 
 export async function executeRecommendedFileMove(recommendationId) {
+    if (isDemoModeEnabled()) return startDemoMove({ recommendationId });
     return getJson("/api/v1/actions/execute", withActionTimeout({
         method: "POST",
         headers: { "Content-Type": "application/json" },
@@ -242,6 +254,32 @@ export async function executeRecommendedFileMove(recommendationId) {
     }));
 }
 
+export async function executeRecommendedFileCopy(recommendationId) {
+    if (isDemoModeEnabled()) return startDemoCopy({ recommendationId });
+    return getJson("/api/v1/actions/copy", withActionTimeout({
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ recommendation_id: recommendationId })
+    }));
+}
+
 export async function getFileActionStatus(actionId) {
+    if (typeof actionId === "string" && actionId.startsWith(DEMO_ACTION_PREFIX)) {
+        return getDemoActionStatus(actionId);
+    }
     return getJson(`/api/v1/actions/${encodeURIComponent(actionId)}`, withActionTimeout());
+}
+
+export async function cancelFileAction(actionId) {
+    if (typeof actionId === "string" && actionId.startsWith(DEMO_ACTION_PREFIX)) {
+        return cancelDemoAction(actionId);
+    }
+    if (isDemoModeEnabled()) {
+        throw new Error("Live move cancellation is unavailable while Demo Mode is active. Switch to Live Mode to cancel a live action.");
+    }
+    return getJson("/api/v1/actions/cancel", withActionTimeout({
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ action_id: actionId })
+    }));
 }

@@ -17,7 +17,7 @@ export function isDisplayableRecommendation(recommendation) {
         return false;
     }
 
-    if (recommendation.demoPreview === true) {
+    if (recommendation.demoPreview === true || recommendation.demoSample === true) {
         return true;
     }
 
