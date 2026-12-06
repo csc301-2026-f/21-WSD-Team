@@ -73,6 +73,25 @@ test("keeps actionable move/cache recommendations and demo preview cards", () =>
     );
 });
 
+test("keeps an explicitly marked demo sample even when it has no executable action", () => {
+    const demoCacheSample = {
+        recommendation_id: "demo-cache-recommendation",
+        mode: "ssd_caching",
+        action: "none",
+        demoSample: true
+    };
+    const backendPlaceholder = {
+        recommendation_id: "backend-no-action",
+        mode: "ssd_caching",
+        action: "none"
+    };
+
+    assert.deepEqual(
+        filterDisplayableRecommendations([demoCacheSample, backendPlaceholder]),
+        [demoCacheSample]
+    );
+});
+
 test("rejects non-array recommendation payloads", () => {
     assert.throws(
         () => filterDisplayableRecommendations(null),

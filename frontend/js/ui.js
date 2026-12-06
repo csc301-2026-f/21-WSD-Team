@@ -1,5 +1,6 @@
 // SPDX-FileCopyrightText: 2026 Wise Storage Director contributors
 // SPDX-License-Identifier: GPL-3.0-only
+import { mountDemoModeControl } from "./demoMode.js";
 
 const links = [
     ["Overview", "overview.html", "Overview"],
@@ -77,3 +78,5 @@ if (sidenav && openButton) {
         if (event.key === "Escape") closeNav();
     });
 }
+
+mountDemoModeControl();

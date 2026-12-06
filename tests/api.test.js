@@ -48,6 +48,7 @@ test("frontend API calls match the implemented Flask request contracts", async (
         });
         await getRecommendations("ssd_caching");
         await refreshRecommendations("raid0");
+        await refreshRecommendations("ssd_caching");
         await getCapabilities();
         await getLatestFileActivity();
         await getFileSubscriptions();
@@ -64,6 +65,7 @@ test("frontend API calls match the implemented Flask request contracts", async (
             ["GET", "/api/v1/processes/history?process_instance_id=42_started-at&start_utc=2026-11-25T10%3A00%3A00.000Z&end_utc=2026-11-25T10%3A05%3A00.000Z&bucket_seconds=60"],
             ["GET", "/api/v1/recommendations?mode=ssd_caching"],
             ["POST", "/api/v1/recommendations/refresh?mode=raid0"],
+            ["POST", "/api/v1/recommendations/refresh?mode=ssd_caching"],
             ["GET", "/api/v1/capabilities"],
             ["GET", "/api/v1/files/activity/latest"],
             ["GET", "/api/v1/files/subscriptions"],
@@ -74,16 +76,16 @@ test("frontend API calls match the implemented Flask request contracts", async (
             ["GET", "/api/v1/actions/move-1"]
         ]);
 
-        assert.deepEqual(JSON.parse(calls[9].options.body), { path: "/data/file.txt" });
         assert.deepEqual(JSON.parse(calls[10].options.body), { path: "/data/file.txt" });
-        assert.deepEqual(JSON.parse(calls[11].options.body), {
+        assert.deepEqual(JSON.parse(calls[11].options.body), { path: "/data/file.txt" });
+        assert.deepEqual(JSON.parse(calls[12].options.body), {
             file_path: "/pool/file.txt",
             destination_mount: "/mnt/ssd"
         });
-        assert.deepEqual(JSON.parse(calls[12].options.body), {
+        assert.deepEqual(JSON.parse(calls[13].options.body), {
             recommendation_id: "rec-raid0-001"
         });
-        for (const index of [9, 10, 11, 12]) {
+        for (const index of [10, 11, 12, 13]) {
             assert.equal(calls[index].options.headers["Content-Type"], "application/json");
         }
     } finally {

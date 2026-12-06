@@ -3,6 +3,7 @@
 
 import {
     executeRecommendedFileMove,
+    cancelFileAction,
     getCapabilities,
     getDevices,
     getFileActionStatus,
@@ -11,8 +12,17 @@ import {
     refreshRecommendations
 } from "./api.js";
 import { normalizeFileActivity } from "./fileIoApi.js";
+import { isDemoModeEnabled, subscribeDemoMode } from "./demoMode.js";
+import { getDemoAction, getDemoMoveScenario, resetDemoMove, setDemoMoveScenario, subscribeDemoSimulation } from "./demoSimulation.js";
+import {
+    getLatestBackendRecommendationMode,
+    getPreferredRecommendationMode,
+    setPreferredRecommendationMode
+} from "./recommendationMode.js";
 import {
     createRecommendationMoveController,
+    formatMoveProgressPercent,
+    getDisplayMoveProgress,
     isMoveErrorResult,
     resolveRecommendationMove
 } from "./recommendationMoveActions.js";
@@ -27,8 +37,14 @@ const refreshButton = document.getElementById(
     "refresh-recommendations-button"
 );
 const moveDemoButton = document.getElementById("toggle-move-demo-button");
+const demoControls = document.getElementById("recommendation-demo-controls");
+const demoScenario = document.getElementById("recommendation-demo-scenario");
+const demoReset = document.getElementById("recommendation-demo-reset");
+const demoStatus = document.getElementById("recommendation-demo-status");
 
 let isRefreshing = false;
+let isLoadingRecommendations = false;
+let lastConfirmedRequestMode = getPreferredRecommendationMode();
 let currentRecommendations = [];
 let currentFileActivity = [];
 let currentDevices = [];
@@ -36,6 +52,7 @@ let fileMoveCapability = null;
 let moveController = null;
 let pendingMoveRecommendation = null;
 let pendingMoveIsDemo = false;
+let pendingMoveIsPreview = false;
 let showMoveDemo = false;
 let demoMovePreviewed = false;
 const movementToasts = new Map();
@@ -71,7 +88,8 @@ const demoMoveRecommendation = {
 };
 
 function updateRefreshAvailability() {
-    refreshButton.disabled = isRefreshing;
+    refreshButton.disabled = isRefreshing || isLoadingRecommendations;
+    if (modeSelect) modeSelect.disabled = isRefreshing || isLoadingRecommendations;
     const mode = modeSelect?.value;
     const label = mode === "ssd_caching"
         ? "SSD Caching"
@@ -225,18 +243,34 @@ function showMovementToast(recommendation, type, detail = "") {
 
     const fileName = recommendationFileName(recommendation);
     const destination = destinationDriveName(recommendation);
-    const message = type === "started"
-        ? `Moving ${fileName} to ${destination}.`
-        : type === "completed"
-            ? `Successfully moved ${fileName} to ${destination}.`
-            : type === "failed"
-                ? `Failed to move ${fileName}.${detail ? ` ${detail}` : ""}`
-                : type === "preview"
-                    ? `Demo preview for ${fileName}. No file was moved.`
-                    : `Could not confirm the move for ${fileName}.${detail ? ` ${detail}` : ""}`;
+    const simulated = recommendation.demoSample === true || String(recommendation.recommendation_id).startsWith("demo-");
+    const messages = simulated ? {
+        started: `Simulating a move for ${fileName}. No file will be moved.`,
+        completed: `Demo move completed for ${fileName}. No file was moved.`,
+        "cancel-requested": `Demo cancellation requested for ${fileName}.`,
+        "cancel-checking": `Checking the demo move result for ${fileName}.`,
+        cancelled: `Demo move cancelled for ${fileName}. No file was moved.`,
+        "cancel-rejected": `Could not cancel demo move for ${fileName}. ${detail || ""}`,
+        "cancel-error": `Demo cancellation failed for ${fileName}. ${detail || ""}`,
+        failed: `Demo move failed for ${fileName}. No file was moved.`,
+        preview: `Demo preview for ${fileName}. No file was moved.`
+    } : {
+        started: `Moving ${fileName} to ${destination}.`,
+        completed: `Successfully moved ${fileName} to ${destination}.`,
+        "cancel-requested": `Cancellation requested for ${fileName}. Waiting for backend confirmation.`,
+        "cancel-checking": `Cancellation was not accepted immediately for ${fileName}; checking whether it already finished.`,
+        cancelled: `The backend reported cancellation for ${fileName}. Inspect the source and destination because cleanup status is not exposed.`,
+        "cancel-rejected": `Could not cancel ${fileName}; checking the move's final status. ${detail || ""}`,
+        "cancel-error": `Cancellation request failed for ${fileName}. The move is still being tracked. ${detail || ""}`,
+        failed: detail === "MOVE_CLEANUP_FAILED"
+            ? `Move stopped, but WSD could not remove the partial destination for ${fileName}. Inspect both locations before retrying; the backend did not report the final source-file state.`
+            : `Failed to move ${fileName}.${detail ? ` ${detail}` : ""}`,
+        preview: `Demo preview for ${fileName}. No file was moved.`
+    };
+    const message = messages[type] ?? `Could not confirm the move for ${fileName}.${detail ? ` ${detail}` : ""}`;
     const toast = createElement("div", "mode-toast movement-toast");
     toast.dataset.kind = type;
-    toast.setAttribute("role", type === "failed" ? "alert" : "status");
+    toast.setAttribute("role", type === "failed" || type === "cancel-error" ? "alert" : "status");
     toast.setAttribute("aria-atomic", "true");
     toast.classList.add("is-entering");
     const icon = createElement("span", "mode-toast-icon movement-toast-icon", type === "started" ? "↻" : type === "completed" || type === "preview" ? "✓" : "!");
@@ -247,7 +281,7 @@ function showMovementToast(recommendation, type, detail = "") {
 
     const entry = { element: toast, dismissTimer: null, removeTimer: null };
     movementToasts.set(key, entry);
-    const duration = type === "failed" ? 7000 : type === "started" ? 4500 : 5000;
+    const duration = type === "failed" || type === "cancel-error" ? 7000 : type === "started" ? 4500 : 5000;
     entry.dismissTimer = window.setTimeout(() => {
         toast.classList.remove("is-entering");
         toast.classList.add("is-leaving");
@@ -262,6 +296,7 @@ function renderMoveAction(card, recommendation) {
     if (recommendation.mode !== "raid0" || recommendation.action !== "move") return;
 
     const action = createElement("div", "recommendation-move-action");
+    action.dataset.moveActionFor = recommendation.recommendation_id;
     if (recommendation.demoPreview) {
         const button = createElement("button", "recommendation-move-button", demoMovePreviewed ? "Previewed" : "Move File");
         button.type = "button";
@@ -283,6 +318,7 @@ function renderMoveAction(card, recommendation) {
         fileMoveCapability
     );
     const state = moveController?.getState(recommendation.recommendation_id);
+    const simulated = recommendation.demoSample === true || String(state?.actionId ?? "").startsWith("demo-move-");
     const status = createElement("p", "recommendation-move-status");
     let buttonLabel = movement.available ? "Move File" : "Movement unavailable";
     let buttonDisabled = !movement.available;
@@ -291,28 +327,48 @@ function renderMoveAction(card, recommendation) {
     if (state?.status === "starting") {
         buttonLabel = "Starting move…";
         buttonDisabled = true;
-        statusText = "Sending the confirmed recommendation to CORE.";
+        statusText = simulated ? "Starting a local demo simulation. No file will be moved." : "Sending the confirmed recommendation to CORE.";
     } else if (state?.status === "running") {
         buttonLabel = "Moving…";
         buttonDisabled = true;
-        const progress = state.progress !== null && state.progress >= 0 && state.progress <= 1
-            ? ` Backend progress: ${Math.round(state.progress * 100)}%.`
-            : "";
         const checkError = state.statusError ? ` Status check failed; retrying: ${state.statusError}` : "";
-        statusText = `Move action ${state.actionId} is in progress.${progress}${checkError}`;
+        const cancelStatus = state.cancelRequestStatus === "accepted"
+            ? simulated
+                ? " Demo cancellation is pending local confirmation."
+                : " Cancellation was accepted; waiting for the move status to confirm the result."
+            : state.cancelRequestStatus === "requesting"
+                ? simulated ? " Requesting local demo cancellation." : " Sending the cancellation request to the backend."
+            : state.cancelRequestStatus === "checking"
+                ? simulated ? " Checking the local demo action status." : " The backend did not accept cancellation; checking the move status."
+                : state.cancelRequestStatus === "error"
+                    ? ` Cancellation request failed: ${state.cancelError || "unknown error"}. The ${simulated ? "demo action" : "move"} is still being tracked.`
+                    : "";
+        statusText = simulated
+            ? `Demo move ${state.actionId} is in progress. No file is being moved.${cancelStatus}${checkError}`
+            : `Move action ${state.actionId} is in progress.${cancelStatus}${checkError}`;
     } else if (state?.status === "completed") {
         buttonLabel = "Move completed";
         buttonDisabled = true;
-        statusText = `Backend confirmed the move to ${state.result}.`;
-    } else if (state?.status === "failed") {
-        buttonLabel = movement.available && state.retryAllowed ? "Retry Move" : "Movement unavailable";
+        statusText = simulated ? "Demo simulation completed. No file was moved." : `Backend confirmed the move to ${state.result}.`;
+    } else if (state?.status === "cancelled") {
+        buttonLabel = "Move File";
         buttonDisabled = !movement.available;
-        statusText = `Move failed: ${state.error || "The backend did not confirm completion."} Check the file location before retrying.`;
+        statusText = simulated ? "Demo simulation cancelled. No file was moved." : "The backend reported cancellation. Its response does not verify cleanup of a partial destination; inspect the source and destination before starting another move.";
+    } else if (state?.status === "failed") {
+        buttonLabel = state.result === "MOVE_CLEANUP_FAILED"
+            ? "Move needs review"
+            : movement.available && state.retryAllowed ? "Retry Move" : "Movement unavailable";
+        buttonDisabled = !movement.available || state.result === "MOVE_CLEANUP_FAILED";
+        statusText = simulated ? "Demo failure simulated. No file was moved." : state.result === "MOVE_CLEANUP_FAILED"
+            ? "The move stopped, but cleanup of the partial destination failed. The backend did not report the final source-file state; inspect both paths before starting another move."
+            : `Move failed: ${state.error || "The backend did not confirm completion."} Check the file location before retrying.`;
         if (!state.retryAllowed) buttonDisabled = true;
     } else if (state?.status === "unknown") {
         buttonLabel = "Move status unknown";
         buttonDisabled = true;
-        statusText = `${state.error} Do not retry until the file location is checked.`;
+        statusText = simulated
+            ? `Could not confirm the local demo action: ${state.error}`
+            : `${state.error} Do not retry until the file location is checked.`;
     }
 
     const button = createElement("button", "recommendation-move-button", buttonLabel);
@@ -325,7 +381,106 @@ function renderMoveAction(card, recommendation) {
     status.textContent = statusText;
     if (state?.status) status.dataset.state = state.status;
     action.append(button, status);
+    if (state?.status === "running") {
+        const cancelLabel = state.cancelInFlight ? "Requesting…"
+            : state.cancelRequestStatus === "accepted" || state.cancelRequestStatus === "checking"
+                ? "Waiting…"
+                : state.cancelRequestStatus === "error" ? "Retry cancel" : "Request cancellation";
+        const cancelButton = createElement("button", "recommendation-move-cancel-button", cancelLabel);
+        cancelButton.type = "button";
+        cancelButton.disabled = state.cancelInFlight || state.cancelRequestStatus === "accepted" || state.cancelRequestStatus === "checking";
+        cancelButton.dataset.cancelMoveRecommendation = recommendation.recommendation_id;
+        cancelButton.setAttribute("aria-label", `Request cancellation of move for ${recommendationFileName(recommendation)}`);
+        action.appendChild(cancelButton);
+        const progress = createElement("div", "recommendation-move-progress");
+        const fileName = recommendationFileName(recommendation);
+        const destination = destinationDriveName(recommendation);
+        const details = createElement("div", "recommendation-move-progress-details");
+        const fileLabel = createElement("span", "recommendation-move-progress-file", `Moving ${fileName}`);
+        fileLabel.title = fileName;
+        const destinationLabel = createElement("span", "recommendation-move-progress-destination", `To ${destination}`);
+        destinationLabel.title = destination;
+        details.append(fileLabel, destinationLabel);
+
+        const track = createElement("div", "recommendation-move-progress-track");
+        track.dataset.progressTrack = "true";
+        track.setAttribute("role", "progressbar");
+        track.setAttribute("aria-label", `Moving ${fileName} to ${destination}`);
+        track.setAttribute("aria-valuemin", "0");
+        track.setAttribute("aria-valuemax", "100");
+        const fill = createElement("span", "recommendation-move-progress-fill");
+        fill.dataset.progressFill = "true";
+        track.appendChild(fill);
+
+        const valueLabel = createElement("span", "recommendation-move-progress-value");
+        valueLabel.dataset.progressValue = "true";
+        progress.append(details, track, valueLabel);
+        action.appendChild(progress);
+        updateMoveProgressUI(action, state);
+    }
     card.appendChild(action);
+}
+
+function updateMoveProgressUI(action, state) {
+    const track = action.querySelector("[data-progress-track]");
+    const fill = action.querySelector("[data-progress-fill]");
+    const value = action.querySelector("[data-progress-value]");
+    const status = action.querySelector(".recommendation-move-status");
+    const button = action.querySelector(".recommendation-move-button");
+    if (!track || !fill || !value || !status || !button) return false;
+
+    const simulated = String(state.actionId ?? "").startsWith("demo-move-");
+    const progress = getDisplayMoveProgress(state.progress, { isRunning: true });
+    if (progress === null) {
+        track.removeAttribute("aria-valuenow");
+        track.setAttribute("aria-valuetext", "Move in progress; percentage not reported");
+        track.classList.add("is-indeterminate");
+        fill.style.width = "35%";
+        value.textContent = "Progress unavailable";
+    } else {
+        const progressLabel = formatMoveProgressPercent(progress);
+        track.setAttribute("aria-valuenow", String(progress));
+        track.setAttribute("aria-valuetext", simulated ? `${progressLabel}% simulated` : `${progressLabel}% reported by backend`);
+        track.classList.remove("is-indeterminate");
+        fill.style.width = `${progress}%`;
+        value.textContent = `${progressLabel}%`;
+    }
+
+    const checkError = state.statusError ? ` Status check failed; retrying: ${state.statusError}` : "";
+    const cancelStatus = state.cancelRequestStatus === "accepted"
+        ? simulated
+            ? " Demo cancellation is pending local confirmation."
+            : " Cancellation was accepted; waiting for the move status to confirm the result."
+        : state.cancelRequestStatus === "requesting"
+            ? simulated ? " Requesting local demo cancellation." : " Sending the cancellation request to the backend."
+        : state.cancelRequestStatus === "checking"
+            ? simulated ? " Checking the local demo action status." : " The backend did not accept cancellation; checking the move status."
+            : state.cancelRequestStatus === "error"
+                ? ` Cancellation request failed: ${state.cancelError || "unknown error"}. The ${simulated ? "demo action" : "move"} is still being tracked.`
+                : "";
+    status.textContent = simulated
+        ? `Demo move ${state.actionId} is in progress. No file is being moved.${cancelStatus}${checkError}`
+        : `Move action ${state.actionId} is in progress.${cancelStatus}${checkError}`;
+    return true;
+}
+
+function updateRunningMoveAction(recommendationId, state) {
+    const action = [...container.querySelectorAll("[data-move-action-for]")]
+        .find(item => item.dataset.moveActionFor === recommendationId);
+    if (!action) return false;
+    const button = action.querySelector(".recommendation-move-button");
+    if (!button) return false;
+    button.textContent = "Moving…";
+    button.disabled = true;
+    const cancelButton = action.querySelector(".recommendation-move-cancel-button");
+    if (cancelButton) {
+        cancelButton.textContent = state.cancelInFlight ? "Requesting…"
+            : state.cancelRequestStatus === "accepted" || state.cancelRequestStatus === "checking"
+                ? "Waiting…"
+                : state.cancelRequestStatus === "error" ? "Retry cancel" : "Request cancellation";
+        cancelButton.disabled = state.cancelInFlight || state.cancelRequestStatus === "accepted" || state.cancelRequestStatus === "checking";
+    }
+    return updateMoveProgressUI(action, state);
 }
 
 function openMoveConfirmation(recommendation, isDemo = false) {
@@ -352,12 +507,22 @@ function openMoveConfirmation(recommendation, isDemo = false) {
 
     pendingMoveRecommendation = recommendation;
     pendingMoveIsDemo = false;
-    moveDialogTitle.textContent = "Confirm file move";
-    moveDialogIntro.textContent = "This will move the file to another branch in the existing MergerFS pool.";
-    moveDialogWarning.textContent = "Make sure the file is not open for writing. The destination branch must contain the matching parent directory.";
+    pendingMoveIsPreview = isDemoModeEnabled() || recommendation.demoSample === true;
+    moveDialogTitle.textContent = pendingMoveIsPreview ? "Simulate file move" : "Confirm file move";
+    moveDialogIntro.textContent = pendingMoveIsPreview
+        ? "This is an interactive local demonstration using sample paths and data. No request will be sent and no file will be moved."
+        : "This will move the file to another branch in the existing MergerFS pool.";
+    moveDialogWarning.textContent = pendingMoveIsPreview
+        ? "The paths and progress are simulated for the demo."
+        : "Make sure the file is not open for writing. The destination branch must contain the matching parent directory.";
     moveDialogName.textContent = movement.file.name || movement.file.path;
     moveDialogPath.textContent = movement.file.path;
     moveDialogDestination.textContent = destinationDriveName(recommendation);
+    if (pendingMoveIsPreview) {
+        moveDialogName.textContent = "large_video.mp4 (demo sample)";
+        moveDialogPath.textContent = "C:/Users/Demo/Documents/large_video.mp4";
+        moveDialogDestination.textContent = "D:/Transferred (demo destination)";
+    }
     moveDialog.showModal();
 }
 
@@ -365,9 +530,12 @@ function initializeMoveActions() {
     moveController = createRecommendationMoveController({
         execute: executeRecommendedFileMove,
         getStatus: getFileActionStatus,
-        onChange: (_recommendationId, state) => {
-            renderRecommendations(currentRecommendations);
-            if (state.status === "completed") {
+        cancelAction: cancelFileAction,
+        onChange: (recommendationId, state) => {
+            if (state.status !== "running" || !updateRunningMoveAction(recommendationId, state)) {
+                renderRecommendations(currentRecommendations);
+            }
+            if (state.status === "completed" || state.status === "cancelled") {
                 void loadFileActivityLookup().then(() => renderRecommendations(currentRecommendations));
             }
         },
@@ -378,6 +546,11 @@ function initializeMoveActions() {
         const demoButton = event.target.closest?.("[data-demo-move]");
         if (demoButton) {
             openMoveConfirmation(demoMoveRecommendation, true);
+            return;
+        }
+        const cancelButton = event.target.closest?.("[data-cancel-move-recommendation]");
+        if (cancelButton) {
+            void moveController?.cancel(cancelButton.dataset.cancelMoveRecommendation);
             return;
         }
         const button = event.target.closest?.("[data-move-recommendation]");
@@ -391,18 +564,25 @@ function initializeMoveActions() {
     moveDialog?.addEventListener("close", () => {
         pendingMoveRecommendation = null;
         pendingMoveIsDemo = false;
+        pendingMoveIsPreview = false;
     });
     confirmMoveButton?.addEventListener("click", () => {
         const recommendation = pendingMoveRecommendation;
         if (!recommendation || !moveController) return;
         const isDemo = pendingMoveIsDemo;
+        const isPreview = pendingMoveIsPreview;
         pendingMoveRecommendation = null;
         pendingMoveIsDemo = false;
+        pendingMoveIsPreview = false;
         moveDialog.close();
         if (isDemo) {
             demoMovePreviewed = true;
             renderRecommendations(currentRecommendations);
             showMovementToast(recommendation, "preview");
+            return;
+        }
+        if (isPreview) {
+            void moveController.start(recommendation);
             return;
         }
         void moveController.start(recommendation);
@@ -414,6 +594,14 @@ function initializeMoveActions() {
         moveDemoButton.textContent = showMoveDemo ? "Hide Move Preview" : "Show Move Preview";
         moveDemoButton.setAttribute("aria-pressed", String(showMoveDemo));
         renderRecommendations(currentRecommendations);
+    });
+
+    demoScenario?.addEventListener("change", () => setDemoMoveScenario(demoScenario.value));
+    demoReset?.addEventListener("click", () => {
+        resetDemoMove();
+        moveController.resetDemoActions();
+        renderRecommendations(currentRecommendations);
+        if (demoStatus) demoStatus.textContent = "Demo movement reset. Sample recommendation is ready.";
     });
 
     document.addEventListener("visibilitychange", () => {
@@ -451,7 +639,7 @@ function renderRecommendations(recommendations) {
 
     currentRecommendations = validRecommendations;
     const previewModeMatches = modeSelect?.value !== "ssd_caching";
-    const displayRecommendations = showMoveDemo && previewModeMatches
+    const displayRecommendations = showMoveDemo && previewModeMatches && !isDemoModeEnabled()
         ? [...validRecommendations, demoMoveRecommendation]
         : validRecommendations;
     let sortedRecommendations = sortRecommendations(displayRecommendations);
@@ -486,6 +674,7 @@ function renderRecommendations(recommendations) {
             "recommendation-card"
         );
         if (recommendation.demoPreview) card.dataset.demoPreviewCard = "true";
+        if (recommendation.demoSample) card.dataset.demoSampleCard = "true";
 
         /* HEADER */
 
@@ -527,13 +716,13 @@ function renderRecommendations(recommendations) {
 
         const approvalBadge = createElement(
             "span",
-            recommendation.demoPreview
+            recommendation.demoPreview || recommendation.demoSample
                 ? "recommendation-badge demo-preview-badge"
                 : approvalRequired
                 ? "recommendation-badge approval-required"
                 : "recommendation-badge",
-            recommendation.demoPreview
-                ? "Demo preview"
+            recommendation.demoPreview || recommendation.demoSample
+                ? recommendation.demoPreview ? "Demo preview" : "Demo sample"
                 : approvalRequired
                 ? "Approval required"
                 : "No approval flagged"
@@ -586,8 +775,8 @@ function renderRecommendations(recommendations) {
             createElement(
                 "p",
                 "recommendation-id",
-                recommendation.demoPreview
-                    ? "Demo preview card; not sent to the backend"
+                recommendation.demoPreview || recommendation.demoSample
+                    ? "Demo sample card; local simulation only"
                     : `ID: ${recommendation.recommendation_id ?? "Unavailable"}`
             )
         );
@@ -603,16 +792,34 @@ function renderRecommendations(recommendations) {
 /* LOAD SAVED RECOMMENDATIONS */
 
 async function loadRecommendations() {
+    if (isLoadingRecommendations) return;
+    isLoadingRecommendations = true;
+    updateRefreshAvailability();
     statusElement.textContent =
         "Loading saved recommendations...";
 
     try {
-        const mode = modeSelect?.value || undefined;
-        const [recommendations] = await Promise.all([
-            getRecommendations(mode),
+        const [allSavedRecommendations] = await Promise.all([
+            getRecommendations(),
             loadFileActivityLookup(),
             loadMoveContext()
         ]);
+
+        if (isDemoModeEnabled()) {
+            const mode = modeSelect?.value || getPreferredRecommendationMode();
+            const recommendations = await getRecommendations(mode);
+            const count = renderRecommendations(recommendations);
+            statusElement.textContent = `${count} local demo recommendation(s) for ${mode === "ssd_caching" ? "SSD Caching" : "RAID 0 / file-level pooling"}. No backend request was made.`;
+            syncAdoptedDemoAction();
+            return;
+        }
+
+        const latestSavedMode = getLatestBackendRecommendationMode(allSavedRecommendations);
+        // The newest saved recommendation is evidence of a prior request, not
+        // a global active algorithm. Keep the browser's confirmed request mode.
+
+        const mode = modeSelect?.value || getPreferredRecommendationMode();
+        const recommendations = await getRecommendations(mode);
 
         const displayedCount =
             renderRecommendations(recommendations);
@@ -622,8 +829,12 @@ async function loadRecommendations() {
         const modeLabel = mode === "raid0"
             ? "RAID 0 / file-level pooling"
             : mode === "ssd_caching" ? "SSD caching" : "all modes";
-        statusElement.textContent =
-            `${savedCount} saved recommendation(s) for ${modeLabel}.${previewShown ? " A demo move preview card is also shown." : ""}`;
+        const backendModeNote = latestSavedMode
+            ? `The backend's newest saved record uses ${latestSavedMode}.`
+            : allSavedRecommendations.length
+                ? "Saved backend records do not identify one unambiguous newest policy."
+                : "No saved backend record identifies a previous policy.";
+        statusElement.textContent = `${savedCount} saved recommendation(s) for ${modeLabel}. ${backendModeNote} The selector shows this browser's last successfully requested policy. No global active-algorithm setting is exposed.${previewShown ? " A demo move preview card is also shown." : ""}`;
 
     } catch (error) {
         console.error("Failed to load recommendations:", error);
@@ -635,13 +846,16 @@ async function loadRecommendations() {
             "Unable to load recommendations. Please try again.",
             "recommendations-error"
         );
+    } finally {
+        isLoadingRecommendations = false;
+        updateRefreshAvailability();
     }
 }
 
 /* REFRESH RECOMMENDATIONS */
 
 async function handleRefresh() {
-    if (isRefreshing) return;
+    if (isRefreshing || isLoadingRecommendations) return;
 
     isRefreshing = true;
     updateRefreshAvailability();
@@ -652,7 +866,16 @@ async function handleRefresh() {
         // The backend generates and saves recommendations before returning.
         // “All modes” filters saved results; the backend defaults refresh to
         // RAID 0, so make the generated mode explicit in that case.
-        const mode = modeSelect?.value || "raid0";
+        const mode = modeSelect?.value || getPreferredRecommendationMode();
+        if (isDemoModeEnabled()) {
+            const generated = await refreshRecommendations(mode);
+            lastConfirmedRequestMode = mode;
+            setPreferredRecommendationMode(mode);
+            const count = renderRecommendations(generated);
+            statusElement.textContent = `${count} local demo recommendation(s) generated. No backend request or storage operation occurred.`;
+            syncAdoptedDemoAction();
+            return;
+        }
         const generated = await refreshRecommendations(mode);
 
         if (!Array.isArray(generated)) {
@@ -660,6 +883,13 @@ async function handleRefresh() {
                 "Expected the refresh response data to be an array."
             );
         }
+        const unexpectedMode = generated.find(item => item?.mode && item.mode !== mode);
+        if (unexpectedMode) {
+            throw new Error(`The backend returned a recommendation for ${unexpectedMode.mode} after a ${mode} request.`);
+        }
+
+        lastConfirmedRequestMode = mode;
+        setPreferredRecommendationMode(mode);
 
         await Promise.all([loadFileActivityLookup(), loadMoveContext()]);
 
@@ -672,13 +902,14 @@ async function handleRefresh() {
             ? "SSD Caching"
             : "RAID 0 / file-level pooling";
         statusElement.textContent =
-            `${generatedRealCount} ${modeLabel} recommendation(s) generated and saved.${previewShown ? " A demo move preview card is also shown." : ""}`;
+            `${generatedRealCount} ${modeLabel} recommendation(s) generated and saved by the backend. This records the policy used for this request; it does not set a global active algorithm or change storage configuration.${previewShown ? " A demo move preview card is also shown." : ""}`;
 
     } catch (error) {
         console.error("Failed to refresh recommendations:", error);
 
         statusElement.textContent =
             `Could not generate recommendations: ${error.message}`;
+        if (lastConfirmedRequestMode) modeSelect.value = lastConfirmedRequestMode;
 
         // Do not erase previously displayed recommendations on failure.
         if (container.childElementCount === 0) {
@@ -691,25 +922,58 @@ async function handleRefresh() {
     } finally {
         isRefreshing = false;
         updateRefreshAvailability();
-        refreshButton.textContent = "Refresh Recommendations";
+        refreshButton.textContent = "Generate recommendations";
     }
 }
 
 /* INITIALIZATION */
 
-if (!container || !statusElement || !refreshButton) {
+if (!container || !statusElement || !refreshButton || !modeSelect) {
     console.error(
         "Recommendations page is missing one or more required HTML elements."
     );
 } else {
     initializeMoveActions();
     refreshButton.addEventListener("click", handleRefresh);
+    if (modeSelect) modeSelect.value = getPreferredRecommendationMode();
     modeSelect?.addEventListener("change", () => {
         updateRefreshAvailability();
-        loadRecommendations();
+        void handleRefresh();
     });
     filterInput?.addEventListener("input", () => renderRecommendations(currentRecommendations));
     sortSelect?.addEventListener("change", () => renderRecommendations(currentRecommendations));
     updateRefreshAvailability();
+    function syncDemoControls(enabled) {
+        if (demoControls) {
+            demoControls.hidden = !enabled;
+            demoControls.open = enabled;
+        }
+        if (moveDemoButton) moveDemoButton.hidden = enabled;
+        if (demoScenario) demoScenario.value = getDemoMoveScenario();
+    }
+    function syncAdoptedDemoAction() {
+        const action = getDemoAction();
+        if (!action || !["running", "cancelling"].includes(action.status)) return;
+        const recommendation = currentRecommendations.find(item => item.recommendation_id === action.recommendationId);
+        const current = recommendation && moveController.getState(recommendation.recommendation_id);
+        if (recommendation && current?.status !== "starting") moveController.adopt(recommendation, action.actionId);
+    }
+    syncDemoControls(isDemoModeEnabled());
+    subscribeDemoMode(enabled => {
+        syncDemoControls(enabled);
+        void loadRecommendations();
+    });
+    subscribeDemoSimulation(() => {
+        if (!isDemoModeEnabled()) return;
+        if (demoScenario) demoScenario.value = getDemoMoveScenario();
+        syncAdoptedDemoAction();
+        if (demoStatus) {
+            const action = getDemoAction();
+            demoStatus.textContent = action
+                ? `Demo movement: ${action.status}. No real file operation is performed.`
+                : "Demo controls are ready. Simulations are local and do not move files.";
+        }
+        renderRecommendations(currentRecommendations);
+    });
     loadRecommendations();
 }
