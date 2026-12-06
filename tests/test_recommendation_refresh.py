@@ -146,8 +146,6 @@ def test_single_refresh_shows_one_none(client, mode):
     assert [r["action"] for r in _saved(client, mode)] == ["none"]
 
 
-@pytest.mark.xfail(strict=True, reason="Bug: each refresh adds another empty 'none' "
-                   "recommendation; remove this marker when the fix is merged")
 @pytest.mark.parametrize("mode", sorted(POLICIES))
 def test_repeated_refreshes_leave_at_most_one_none_per_mode(client, mode):
     for _ in range(3):
@@ -156,8 +154,6 @@ def test_repeated_refreshes_leave_at_most_one_none_per_mode(client, mode):
     assert len(nones) <= 1, f"{len(nones)} empty cards would be shown in the frontend"
 
 
-@pytest.mark.xfail(strict=True, reason="Bug: saved recommendations keep every old "
-                   "refresh; remove this marker when the fix is merged")
 @pytest.mark.parametrize("mode", sorted(POLICIES))
 def test_saved_list_matches_latest_refresh(client, mode):
     _refresh(client, mode)
