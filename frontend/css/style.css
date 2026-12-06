@@ -664,6 +664,8 @@ div#big-start {
 .recommendation-move-status[data-state="completed"] { color: #23643b; }
 .recommendation-move-button { min-width: 130px; }
 .recommendations-empty {
+    grid-column: 1 / -1;
+    margin: 0;
     padding: 20px;
     border: 1px dashed var(--color-border-strong);
     border-radius: var(--radius-medium);
