@@ -32,6 +32,9 @@ class WindowsAgentAdapter:
     def get_file_activity(self, sample_window_seconds = 10, now_ns = None) -> list[dict]:
         return normalize_windows_file_activity(self.backend.get_file_activity(sample_window_seconds, now_ns))
 
+    def start_move(self, source_path, destination_mount, destination_rel_path = None):
+        return self.backend.file_mover.start_move(source_path, destination_mount, destination_rel_path)
+
     def close(self):
         self.backend.close()
 
@@ -131,6 +134,13 @@ class LinuxAgentAdapter:
         if isinstance(move_handle, ErrorCode):
             logger.error("Invalid file move")
             raise RuntimeError("Invalid file move")
+        return move_handle
+
+    def start_copy_file(self, file_path: str, destination_mount: str):
+        move_handle = self.backend.start_copy_file(file_path, destination_mount)
+        if isinstance(move_handle, ErrorCode):
+            logger.error("Invalid file copy")
+            raise RuntimeError("Invalid file copy")
         return move_handle
 
     def close(self):

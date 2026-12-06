@@ -103,7 +103,31 @@ def create_http_api(core_service):
         destination_mount = action.get("destination_mount")
         recommendation_id = action.get("recommendation_id")
         move_id = core_service.execute_movement(file_path, destination_mount, recommendation_id)
+        if move_id is None:
+            response = fail_response("INVALID_DESTINATION", "Cannot determine destination mount")
+            return jsonify(response)
         response = success_response(move_id)
+        return jsonify(response)
+
+    @http_api.post("/api/v1/actions/copy")
+    def execute_copy_action():
+        action = request.get_json()
+        file_path = action.get("file_path")
+        destination_mount = action.get("destination_mount")
+        recommendation_id = action.get("recommendation_id")
+        copy_id = core_service.execute_copy(file_path, destination_mount, recommendation_id)
+        if copy_id is None:
+            response = fail_response("INVALID_DESTINATION", "Cannot determine destination mount")
+            return jsonify(response)
+        response = success_response(copy_id)
+        return jsonify(response)
+
+    @http_api.post("/api/v1/actions/cancel")
+    def execute_cancel_action():
+        action = request.get_json()
+        action_id = action.get("action_id")
+        result = core_service.execute_cancel(action_id)
+        response = success_response(result)
         return jsonify(response)
 
     @http_api.get("/api/v1/actions/<action_id>")
