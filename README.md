@@ -56,7 +56,7 @@ See the [ALGO-01 Developer Guide](backend/algorithms/docs/policy_1_readme.md) fo
 
 ## Installation and Usage
 
-Download a Linux or Windows package from [GitHub Releases](https://github.com/csc301-2026-f/21-WSD-Team/releases). Development pre-releases include both platforms.
+Download the release marked **Latest** from [GitHub Releases](https://github.com/csc301-2026-f/21-WSD-Team/releases). It includes the Linux package, the Windows zip and their SHA-256 checksums. Releases named `dev-*` are pre-releases built from every merge to `main` and are not stable.
 
 ### Linux package
 
@@ -128,7 +128,7 @@ Team development is organized using feature branches and pull requests.
 
 Changes are reviewed before being merged into `main`. GitHub Actions runs automated Python tests on Windows and Ubuntu using Python 3.10 and 3.12, including algorithm, CORE, HTTP, database, and integration tests. Frontend tests run with `npm test`. The pipeline also runs lint and package build checks.
 
-The CI/CD workflow in [`.github/workflows/tests.yml`](.github/workflows/tests.yml) builds Linux and Windows packages. Successful pushes to `main` publish development pre-releases; successful pushes to `release` publish release builds.
+The CI/CD workflow in [`.github/workflows/tests.yml`](.github/workflows/tests.yml) builds Linux and Windows packages and publishes them only after every test, lint and build job passes. Pushes to `main` publish development pre-releases (`dev-N`) to the dev environment. Pushes to the `release` branch publish release builds (`release-N`, marked Latest) to the production environment. Publishing a release with a new `v*` or `D*` tag (for example `D5`) attaches the tested packages to it automatically. See [Releases and deployments](docs/testing.md#releases-and-deployments) in the Testing Guide.
 
 For local testing, see the [Testing Guide](docs/testing.md). The Linux real-machine test script is available at [`scripts/linux_local_test.sh`](scripts/linux_local_test.sh).
 
