@@ -1,6 +1,6 @@
 # Testing
 
-This guide covers how WSD is tested: how to run the tests, what each test covers, how the Linux backend is tested without real hardware, and how to maintain the tests.
+This guide covers how WSD is tested and released: how to run the tests, what each test covers, how the Linux backend is tested without real hardware, how CI builds and publishes releases, and how to maintain the tests after the team hands the project over.
 
 ## 1. Setup
 
@@ -51,9 +51,15 @@ A normal run of `pytest tests` ends with **passed**, **skipped** and **xfailed**
 | Database | `tests/test_db_contract.py`, `tests/test_db_file_io.py` | Real SQLite database in a temporary folder: metrics, file activity, file subscriptions and file move records, including data surviving a restart. |
 | CORE ↔ Linux backend | `tests/test_linux_core_adapter.py` | A **fake Linux backend** returns normal results or any backend error code on demand. Checks that errors are caught and returned as JSON errors, and that file activity has exactly the contract fields, in UTC. |
 | CORE file subscriptions and moves | `tests/test_core_file_subscriptions.py` | Track/untrack files and folders, start a move and read its progress, saving file activity every minute, and the `ssd_caching` mode switch. |
+| Recommendation refresh | `tests/test_recommendation_refresh.py` | Runs the real algorithms, the real SQLite database and the real HTTP API across **several refreshes at different times**, the way a user presses **Refresh** repeatedly. Checks each run returns at most one empty ("none") recommendation, the saved list matches the latest refresh, and refreshing one mode (`raid0` or `ssd_caching`) does not change the other. Added in D5 after repeated refreshes stacked empty cards in the frontend. |
+| CORE helpers and demo data | `tests/test_core_normalization.py`, `tests/test_demo_data.py`, `tests/test_collector_agent.py` | CORE turns raw Windows and Linux device, metric, process and file activity data into the shared format; the demo data loads with the caller's host and time and gives advice without moving files; the background collector starts and stops cleanly. |
+| Windows backend | `tests/test_windows_path_recovery.py` | File I/O events get the right file path and process, even when Windows reports the file name late or reuses a process ID. Runs on every platform with fake events. |
 | Linux backend | `tests/linux/` | Drive detection with fake `lsblk` output, process and disk stats from the runner's real `/proc`, and file tracking with a stand-in for BCC. |
 | Frontend | `tests/*.test.js` | API client, formatting, process rendering, mock data and the File I/O page. |
 | Algorithms | `backend/algorithms/algo01/tests`, `backend/algorithms/algo02/tests` | Unit tests for each policy. |
+| Windows launcher | `packaging/windows/tests` | The Windows launcher serves the frontend in demo mode, reports a busy port instead of starting, and stops WSD if the launcher closes. |
+
+`tests/windowsFileIoTest.py` is not a test: it is a helper script that creates file reads and writes for 30 seconds so you can watch the Windows file I/O page by hand. pytest does not collect it.
 
 ### Why the Linux backend uses fakes
 
@@ -91,14 +97,37 @@ Every pull request runs the tests automatically on GitHub Actions ([`.github/wor
 | `frontend-tests` | Ubuntu, Node 22 | `npm test` |
 | `lint` | Ubuntu | `ruff check . --select E9,F63,F7,F82` |
 
+| `build` | Ubuntu | Builds the Linux package, installs it, starts WSD in demo mode and calls the API (smoke test) |
+| `build-windows` | Windows | Builds the Windows zip and checks it was created |
+
 A pull request cannot be merged until all of these pass. On Windows, the Linux backend tests in `tests/linux/` skip themselves.
+
+### Releases and deployments
+
+Packages are only published after **all** the jobs above pass, so every download has been tested.
+
+| When | Job | Environment | What is published |
+|---|---|---|---|
+| A pull request | none | none | Nothing; the packages are kept as run artifacts only. |
+| A merge to `main` | `deploy-dev` | `dev` | A **pre-release** `dev-<run>.<attempt>` with the Linux package, the Windows zip and their SHA-256 checksums. |
+| A push to the `release` branch | `deploy-release` | `production` | A release `release-<run>.<attempt>`, marked **Latest**. |
+| A new tag starting with `v` or `D` (e.g. `v1.1.0`, `D5`) | `deploy-release` | `production` | The tested packages are attached to the release with that tag (it is created if it does not exist) and it is marked **Latest**. |
+
+**To publish a stable release:** merge the changes into `main`, then update the `release` branch from `main` (a pull request from `main` into `release`). The workflow builds, tests and publishes `release-N.M` by itself.
+
+**To publish a named release (for example a deliverable):** on GitHub, go to **Releases → Draft a new release**, create a new tag such as `D5` on `main`, write the notes and click **Publish release**. Do not attach files by hand: the tag starts a workflow run that attaches the 4 tested files about 10–15 minutes later. When it finishes, the release shows **Assets 6** (the 4 files plus GitHub's 2 source code archives).
+
+If a release is still missing its packages after the run finishes, open the run in **Actions**: a failed test or build stops the deploy job on purpose.
 
 ---
 
 ## 5. Maintenance
 
 - **Tests that skip themselves until code is merged.** Some test files test code that lives on another branch. They check for that code first and skip if it is not on `main` yet, so CI stays green. They turn on automatically when the branch merges.
-- **`xfail(strict=True)` marks known bugs.** These tests describe what the API contract asks for but the code does not do yet (for example, some invalid requests return 500 instead of 4xx). They show as **xfailed** and do not fail CI. When the bug is fixed, the test **XPASSes** and fails the run on purpose: remove the `xfail` marker so it becomes a normal test.
+- **`xfail(strict=True)` marks known bugs.** These tests describe what the API contract asks for but the code does not do yet (for example, some invalid requests return 500 instead of 4xx). They show as **xfailed** and do not fail CI. When the bug is fixed, the test **XPASSes** and fails the run on purpose: remove the `xfail` marker **in the same pull request as the fix**, so it becomes a normal test. The same applies to `@unittest.expectedFailure` in the `unittest` files.
+- **Do not use a marker to hide a bug for good.** A bug marked as expected-to-fail stays green in CI forever, so nobody is reminded to fix it. Open a GitHub Issue for it and put the issue in the marker's `reason`.
+- **Test repeated actions, not only one call.** The D5 empty-cards bug passed every single-run algorithm test: it only appeared after pressing **Refresh** several times, because each refresh saved new records without removing the old ones. When a feature is used repeatedly (refresh, track/untrack, move, cancel), add a test that does it several times and checks what the user would see afterwards.
+- **When a value's format or scale changes, update both sides.** For example, if CORE changes move progress from 0–1 to 0–100, update the CORE tests **and** the frontend code and tests that read it in the same change, or CI stays green while the page shows the wrong value.
 - **ML benchmarks are not run in CI.** They are marked `benchmark` (see `pytest.ini`) and excluded with `-m "not benchmark"`.
 - **After `main` changes, close and reopen a PR to re-test it.** A PR's checks test the PR merged with `main`. **Re-run jobs** can repeat the old merge preview, so it may fail even after the fix is on `main`. Closing and reopening the PR, or pushing a new commit, creates a fresh run.
 - **Tests must not depend on the real clock.** Pass fixed times into code under test. A test that compares a fixed timestamp to the current time will pass for a few minutes and then fail on every PR.
@@ -116,6 +145,7 @@ A pull request cannot be merged until all of these pass. On Windows, the Linux b
 | **Maintainability:** tests must run anywhere, without special hardware | Fakes replace the kernel tracer and disk listings, so the tests need no root, BCC or extra disks. Linux-only tests skip on Windows. |
 | **Testability of real hardware** | One `sudo` script checks BCC, real disks and WSD in real mode on an actual Linux machine. |
 | **Fast feedback** | Slow ML benchmarks are excluded from CI, and a newer push to a PR cancels the older run. |
+| **Safe releases** | Packages are published only after every test, lint and build job passes, and each download has a SHA-256 checksum. |
 | **Contract correctness** | Contract tests check every HTTP endpoint and both algorithms against the documented formats in [API contracts](api-contracts.md). |
 
 ---
