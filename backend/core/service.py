@@ -293,7 +293,8 @@ class CoreService:
         if isinstance(self.agent, LinuxAgentAdapter):
             move_handle = self.agent.start_move_file(file_path, destination_mount)
         else:
-            move_handle, error = self.agent.start_move(file_path, destination_mount)
+            mount,path = destination_mount.split("\\",1)
+            move_handle, error = self.agent.start_move(file_path, mount,path)
             if error is not None:
                 logger.error(f"File movement error:{error.code.name} error: {error.message} dest: {str(destination_mount)} source: {str(file_path)}")
                 raise RuntimeError(f"File movement error:{error.code.name} error: {error.message} dest: {str(destination_mount)} source: {str(file_path)}")
