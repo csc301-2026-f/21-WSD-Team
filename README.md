@@ -2,6 +2,12 @@
 
 Wise Storage Director (WSD) is a cross-platform storage management and optimization application designed to help users make better use of storage devices with different performance characteristics.
 
+## Final Project Demo
+
+- [D5 Final Demo Video](https://youtu.be/74t0RRpioWQ)
+
+Permission: Teaching team only
+
 ## Project Overview
 
 Wise Storage Director (WSD) is a storage monitoring and optimization application designed to help users manage systems containing both SSDs and HDDs.
@@ -40,7 +46,7 @@ WSD supports disk, process, and file I/O monitoring on Linux and Windows.
 ### US-03: RAID0 Mode
 
 - On Linux, use an existing mergerfs pool to manage file placement across HDDs and SSDs.
-- Move a file between drives from **File I/O Monitoring** or from a recommendation, with a progress bar and **Request cancellation**. Linux moves files between mergerfs branches; Windows moves a file to an existing folder on another drive.
+- Move a file between drives from **File I/O Monitoring** or from a recommendation, with a progress bar and **Request cancellation**. Linux moves files between mergerfs branches; Windows supports manual file movement to a specified destination file path on a managed drive. Recommendation-based movement preserves the source-relative path.
 
 ### US-05: Storage Optimization Recommendations
 
@@ -49,7 +55,7 @@ WSD supports disk, process, and file I/O monitoring on Linux and Windows.
 - **ALGO-02 (SSD caching):** Uses logistic regression to estimate whether HDD files will remain useful in an SSD cache, then greedily selects eligible files by read activity per byte within the available capacity. It loads a saved model when available; otherwise it uses a cold-start model fitted to four synthetic examples. Training on recorded history is a separate developer step. CORE supports recommendation generation for both storage modes.
 - Display recommended source and target devices, reasons, and constraints.
 - On Windows, evaluate real file activity for eligible HDD-to-SSD/NVMe placement recommendations.
-- **Copy to SSD Cache (Linux):** an Algorithm 2 recommendation can copy a file to the SSD branch after confirmation. The original stays on the HDD. With the mergerfs `category.search=newest` setting, reads prefer the SSD copy (see [mergerfs setup](backend/linux/mergerfs_setup.txt)).
+- **Copy to SSD Cache (Linux):** an Algorithm 2 recommendation can copy a file to the SSD branch after confirmation. The original stays on the HDD. With the mergerfs `category.search=newest` setting, reads prefer the file copy with the latest modification time, which may be the SSD copy.(see [mergerfs setup](backend/linux/mergerfs_setup.txt)).
 - **Demo Mode:** the File I/O, Recommendations, Settings, drives and analytics pages have a **Demo Mode** switch at the top. It uses sample data stored in the browser and simulates moves and copies (success, slow start or failure) without contacting the backend or changing files. Turn it off to return to **LIVE** data.
 
 On **Recommendations**, choose **Generate using** Algorithm 1 (RAID 0 / File-Level Pooling) or Algorithm 2 (SSD Caching) and click **Generate recommendations**. The choice is remembered in the browser. Generating advice leaves files in place; nothing moves until you confirm a move or copy. The **Main Dashboard** shows the three latest saved recommendations.
@@ -98,7 +104,7 @@ See the **[Windows Setup Guide](packaging/windows/README.md)** for the desktop l
 | US-01: Real-Time Process I/O | Real | Open **Disk Usage Statistics**, locate the **Application I/O** table, search by process name or PID, and observe read/write activity. |
 | US-02: Historical I/O | Real | Select a process in **Application I/O** or under **Process I/O History**, and observe its historical activity. |
 | US-05: Storage Recommendations | Demo | Turn on **Demo Mode**, open **Recommendations**, choose an algorithm and click **Generate recommendations**. Use **Interactive D5 demo controls** to try a successful, slow-start or failed simulated move. |
-| US-03: File move | Windows Real | Run WSD with Administrator access. In **File I/O Monitoring**, select a file, enter an absolute destination path on another drive whose folder exists, click **Move selected file**, and watch the progress bar. |
+| US-03: File move | Windows Real | Run WSD with Administrator access. In **File I/O Monitoring**, select a file, enter the complete destination file path (e.g. `D:\Documents\sample.bin`), ensure its parent directory exists, click **Move selected file**, and watch the progress bar. |
 | US-03: File move | Linux Real | With a mergerfs pool, select a pool file in **File I/O Monitoring**, enter the destination branch and click **Move selected file**, or use **Move File** on a RAID 0 recommendation. |
 | US-05: SSD cache copy | Linux Real | Generate Algorithm 2 recommendations and click **Copy to SSD Cache** on an eligible card. |
 | US-05: Storage Recommendations | Windows Real | Run WSD with Administrator access, generate file read activity on an HDD, and refresh recommendations. |
@@ -125,10 +131,12 @@ For detailed component interfaces and data structures, see [API Contracts](docs/
 
 - Linux file I/O monitoring requires users to select files or folders to track. RAID0 file placement requires an existing mergerfs pool.
 - File moves work on Linux (between mergerfs branches) and Windows (to an existing folder on another drive). Copying to the SSD cache is Linux only.
-- SSD caching copies the file to the SSD; WSD does not route reads itself. Read preference comes from the mergerfs `category.search=newest` setting, and WSD does not keep the SSD copy in sync if the original changes.
+- SSD caching copies files to the SSD while retaining the original HDD copies. Read selection depends on the mergerfs `category.search=newest` policy. WSD does not automatically maintain consistency between the original file and its cached copy.
 - Demo Mode runs entirely in the browser; it does not show real devices or change files.
 - Predictive recommendations depend on the availability and quality of historical file activity.
 - Physical RAID creation is outside the current implementation.
+- File movement depends on accurate storage device identification, sufficient destination capacity, and appropriate file permissions.
+- Complex storage configurations and concurrent file modifications may not be fully supported.
 
 ## Development and GitHub Workflow
 
