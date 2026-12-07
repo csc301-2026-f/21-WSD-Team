@@ -12,6 +12,12 @@ With this order, new files go to the first eligible branch, usually the HDD.
 Directory creation uses all eligible branches. Check existing directories on
 the destination before moving a file.
 
+For SSD-caching mode, add the following flag:
+
+    category.search=newest
+
+This will prefer reading the copy on SSD than HDD. Therefore achieving the SSD caching functionality.
+
 In File I/O Monitoring, select a file through its pool path and enter the
 destination branch mount. For example, /srv/pool/docs/a.md and /mnt/ssd
 resolve to a destination of /mnt/ssd/docs/a.md. Confirm that /mnt/ssd is a
