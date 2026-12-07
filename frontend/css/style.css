@@ -1301,6 +1301,16 @@ button:disabled { cursor: not-allowed; opacity: .6; }
     div.header-box, .page-intro { padding-left: 22px; }
 }
 
+/* Linux-specific controls */
+body.windows .linux-only {
+    display: none !important;
+}
+
+/* Windows-specific controls */
+body.linux .windows-only {
+    display: none !important;
+}
+
 /* D5 mode switch and local-only interactive demonstration controls. */
 .demo-mode-control {
     display: flex;
