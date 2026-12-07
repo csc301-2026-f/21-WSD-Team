@@ -1,0 +1,44 @@
+present: shengrong john jesslyn mohan Enrique juan
+zoom: sahil
+late/absent: danny
+
+meeting start
+mohan: hows the progress of pooling on windows?
+Enrique: how does it work on Linux?
+mohan: mergerfs is love, mergerfs is life […].
+mohan: wheres danny
+mohan: since danny is not coming, this is getting harder.
+juan: what testing does windows need?
+Enrique: not much since it only depends on windows given data, not anything we can plug in to test. end-to-end detection could be done.
+mohan: who knows the last progress of frontend from danny
+all: idk
+mohan: rn we need fileIO monitoring on the frontend as diskIO is already there, as well as algorithm execution and Linux subscription. 
+Enrique: how is system-wide tracking gonna work on Linux
+mohan: not happening, this is a shortcoming of the Linux architechture
+mohan: last danny commit was 4 days ago, so yes
+mohan: juan can you make canvas slides, check d4 for requirements
+john: we need to reintroduce the things to work on next for the next people
+mohan: afawk danny hasn't commited the things yet ._.
+john: theres no button for mode switch yet
+Enrique: whats the next meeting item
+mohan: pray to god danny shows up
+Enrique: what if he don't
+[...]
+all: let's separate releases for deliverables and just regular merges
+mohan: to summarize, for the presentation we need to summarize the architechture and follow coding standards, polish the UI, and provide an API.
+mohan: in terms of security we need to do input sanitization for the codebase. readme sanitization in the readme so that say the user puts malicious code we don't upload our bank information, main targets: Linux backend, sql database
+mohan: Enrique can you list in the readme what has happened between d2 and d4, with mentions of the 2 release branches. say that you can check the api documentation, as well as improve the description. so frontend should report progress on fileIO tracking, Linux specific tracking button and mergerfs, active recommendations from the algorithm working on the frontend.
+mohan: can you do it so that the program tracks paths from outside the mergerfs partition?
+Enrique: doesn't that depend on whether or not Linux backend can?
+mohan: when a user tracks a folder inside mergerfs and the algorithm gives a rec that depends of mergerfs we'll get a path inside mergerfs right?
+john: when the frontend wants to do something it passes it on to the backend
+mohan: when the user subscribes to a file and wants fileIO, what is the output of the request towards the backend?
+john: I assume danny will give the absolute path inside mergerfs.7
+mohan: so it depends on danny and danny's not here. can someone follow up with danny like tonight?
+sahil: I think I should since i'm the one that works with the frontend the most.
+mohan: sahil can you do it so that when a user approves a rec from the algo, the program will start moving, and if the program is closed in the middle, we can catch the fact that it stopped in the middle.
+sahil: ye it's almost done actually
+Enrique: that makes it a backend requirement that we don't delete until done.
+mohan: already done by move technically. let's get the fileIO monitoring working as well.
+mohan: we need danny's part to be complete.
+meeting ended at 20:05 or 8:05pm

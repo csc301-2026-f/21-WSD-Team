@@ -1,0 +1,94 @@
+meeting started 19:03
+present: Enrique Mohan John Jesslyn Juan Shengrong sahil
+absent: danny
+
+
+Mohan: is windows backend implemented?
+Enrique: since D4 yes
+Mohan: so did core implement it?
+shengrong: yes, waiting for frontend.
+John: we may need to make sure the formats we pass to danny are the same as Linux
+Mohan: i'm not sure if [algo1 and] 2 will be both used, is there a toggle?
+John: for toggle you ask the algorithm since it's already integrated into core and the frontend may just need to refresh the recommendations
+Mohan: for QC, the test for multiple recommendations, did we find the reason?
+Sahil: yes we found the bug with juan
+Juan: yes
+Mohan: yes so as of now we need to address the bug where there is no mergerfs
+shengrong: now i'm looking to see if just some if statements will be ok
+John: this is only one blocker in 3 we need to address both blockers.
+
+Mohan: so we're mostly done except for the frontend, in summary the frontend needs (we can help him as much as we can, distribution and such): 
+
+we need a progress bar for moving with some anim. (Danny)
+
+also to fix the issue in the feature toggle side where ssd caching and raid0 showing unavailable. (Shengrong)
+
+we also need to make separate calls to the core when we are changing from caching since it's a different api.  (shengrong?)
+
+also we could implement a cancel button for moving files for if something goes wrong. (Danny)
+
+also the bug where multiple recommendations [...] that's fixed, 
+
+windows file moving. (Enrique) 
+
+that should be about all
+
+john: accept the api from core to switch the model in the frontend from algo1 to algo2 (Danny)
+
+mohan:shengrong maybe you can help (except if it's only vibe coded)
+
+john: also a move confirmation dialogue that pops up as a "move successful" window when a move finishes
+
+john: I've also asked shengrong to normalize the progress to always report a number (float) from 0 to 100
+
+mohan: im not sure if we can count on danny to finish by end of tomorrow, so let's poll ourselves and see who's capable on working on it. the easiest may be to show a "no recommendations currently availabe" instead of "recommendations unavailable" when there is no recommendations
+we also need a cancel button to be made in the frontend and then linked from frontend to backend.
+at least if you could fix the issue where both show as unavailable that might just be debugging and not as much coding.
+last time juan said he made a backend call through the frontend and it returned as unavailable, so now that we have statuses we may be able to have shengrong on that, and cancel button and progress left to danny.
+mohan: if you go to the website, go to the file io monitoring theres a frontent already there that calls the move for Linux, and you can change it to what windows needs. with linking and all to core. if you have the time you could also do the move to the recommendations
+Enrique: we should get danny to review the code we put since we'd be encroaching on his part and may be inconsistent
+Mohan: we need a demo and walkthrough, that part i can take over, we can have a quick 3 minute businessy presentation. the recording should be 10 minutes or less, with 6 minutes for the demo
+Enrique: minimal editing?
+Mohan: for the presentation we can record the presentation for an hour to have multiple tries, and then i'll do the demo
+John: do we need the windows part as well in the demo?
+mohan: ye we do, i'll do both and Enrique if i need help ill ask you
+mohan: juan can you go over the readme and update it accordingly? can you also handle the slides for the presentation?
+juan: yep
+Mohan: we also need a 'partner handoff email', as well as readme and api-contract, we can then submit that preferably on Monday. anyone doesn't know what they're doing.
+juan: can i work with jesslyn for the slides bc i have something on the same day?
+jesslyn: ye i can
+Mohan: any questions
+
+
+
+task summary:
+Danny: 
+file moving progress bar with some anim.
+cancel button for moving files for if something goes wrong.
+accept the api from core to switch the model in the frontend from algo1 to algo2
+review incoming frontend changes and adapt them when needed
+
+Shengrong:
+fix the issue in the feature toggle side where ssd caching and raid0 showing unavailable.
+make separate calls to the core when we are changing from caching since it's a different api. (known bug)
+normalize the progress to always report a number (float) from 0 to 100
+
+Enrique:
+implement the windows version of file moving frontend page with the Linux page as a base
+
+John:
+integration and review
+'partner' handoff email
+
+Mohan:
+Demo and editing
+
+Juan:
+update README.md 
+(review api_contracts i think) 
+work with jesslyn for the slides
+
+Jesslyn:
+work with Juan for the slides
+
+sahil: (i don't think i caught anything in these minutes, maybe check the recording)
