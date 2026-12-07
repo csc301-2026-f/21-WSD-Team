@@ -1165,6 +1165,15 @@ async function handleRefresh() {
     }
 }
 
+function syncAdoptedDemoAction() {
+    const action = getDemoAction();
+    if (!action || !["running", "cancelling"].includes(action.status)) return;
+    const recommendation = currentRecommendations.find(item => item.recommendation_id === action.recommendationId);
+    const controller = action.operation === "copy" ? copyController : moveController;
+    const current = recommendation && controller.getState(recommendation.recommendation_id);
+    if (recommendation && current?.status !== "starting") controller.adopt(recommendation, action.actionId);
+}
+
 /* INITIALIZATION */
 
 if (!container || !statusElement || !refreshButton || !modeSelect) {
@@ -1189,14 +1198,6 @@ if (!container || !statusElement || !refreshButton || !modeSelect) {
         }
         if (moveDemoButton) moveDemoButton.hidden = enabled;
         if (demoScenario) demoScenario.value = getDemoMoveScenario();
-    }
-    function syncAdoptedDemoAction() {
-        const action = getDemoAction();
-        if (!action || !["running", "cancelling"].includes(action.status)) return;
-        const recommendation = currentRecommendations.find(item => item.recommendation_id === action.recommendationId);
-        const controller = action.operation === "copy" ? copyController : moveController;
-        const current = recommendation && controller.getState(recommendation.recommendation_id);
-        if (recommendation && current?.status !== "starting") controller.adopt(recommendation, action.actionId);
     }
     syncDemoControls(isDemoModeEnabled());
     subscribeDemoMode(enabled => {
