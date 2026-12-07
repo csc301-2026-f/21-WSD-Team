@@ -40,7 +40,7 @@ WSD supports disk, process, and file I/O monitoring on Linux and Windows.
 ### US-03: RAID0 Mode
 
 - On Linux, use an existing mergerfs pool to manage file placement across HDDs and SSDs.
-- Move selected files between pool branches through the backend's file migration interface.
+- Move a file between drives from **File I/O Monitoring** or from a recommendation, with a progress bar and **Request cancellation**. Linux moves files between mergerfs branches; Windows moves a file to an existing folder on another drive.
 
 ### US-05: Storage Optimization Recommendations
 
@@ -49,8 +49,10 @@ WSD supports disk, process, and file I/O monitoring on Linux and Windows.
 - **ALGO-02 (SSD caching):** Uses logistic regression to estimate whether HDD files will remain useful in an SSD cache, then greedily selects eligible files by read activity per byte within the available capacity. It loads a saved model when available; otherwise it uses a cold-start model fitted to four synthetic examples. Training on recorded history is a separate developer step. CORE supports recommendation generation for both storage modes.
 - Display recommended source and target devices, reasons, and constraints.
 - On Windows, evaluate real file activity for eligible HDD-to-SSD/NVMe placement recommendations.
+- **Copy to SSD Cache (Linux):** an Algorithm 2 recommendation can copy a file to the SSD branch after confirmation. The original stays on the HDD. With the mergerfs `category.search=newest` setting, reads prefer the SSD copy (see [mergerfs setup](backend/linux/mergerfs_setup.txt)).
+- **Demo Mode:** the File I/O, Recommendations, Settings, drives and analytics pages have a **Demo Mode** switch at the top. It uses sample data stored in the browser and simulates moves and copies (success, slow start or failure) without contacting the backend or changing files. Turn it off to return to **LIVE** data.
 
-On the D4 Linux build, **Recommendations** can generate advice for either **RAID 0 / File-Level Pooling** (ALGO-01) or **SSD Caching** (ALGO-02). Generating advice leaves the files in place.
+On **Recommendations**, choose **Generate using** Algorithm 1 (RAID 0 / File-Level Pooling) or Algorithm 2 (SSD Caching) and click **Generate recommendations**. The choice is remembered in the browser. Generating advice leaves files in place; nothing moves until you confirm a move or copy. The **Main Dashboard** shows the three latest saved recommendations.
 
 See the [ALGO-01 Developer Guide](backend/algorithms/docs/policy_1_readme.md) for algorithm details.
 
@@ -62,9 +64,9 @@ Download the release marked **Latest** from [GitHub Releases](https://github.com
 
 Follow the [Linux Installation Guide](packaging/linux/README.md), then run `~/.local/bin/wsd` for monitoring or `~/.local/bin/wsd --demo` for sample recommendations. Open http://127.0.0.1:5000/ and press Ctrl+C to stop before switching modes.
 
-### Linux D4 setup
+### Linux setup from source
 
-On Ubuntu 24.04, run these commands from the D4 repository root. The virtual environment uses the system Python so it can load Ubuntu’s BCC bindings. Live file tracing also requires a kernel with BTF and fentry/fexit support. [Linux installation guide](packaging/linux/README.md)
+On Ubuntu 24.04, run these commands from the repository root. The virtual environment uses the system Python so it can load Ubuntu’s BCC bindings. Live file tracing also requires a kernel with BTF and fentry/fexit support. [Linux installation guide](packaging/linux/README.md)
 
 ```bash
 sudo apt install python3-venv python3-bpfcc util-linux "linux-headers-$(uname -r)"
@@ -73,19 +75,21 @@ sudo apt install python3-venv python3-bpfcc util-linux "linux-headers-$(uname -r
 sudo .venv/bin/python -m backend.main
 ```
 
-Open [the local dashboard](http://127.0.0.1:5000/). For sample recommendations, stop the server with Ctrl+C and run `.venv/bin/python -m backend.main --demo --data-dir /tmp/wsd-d4-demo`.
+Open [the local dashboard](http://127.0.0.1:5000/). For sample recommendations, stop the server with Ctrl+C and run `.venv/bin/python -m backend.main --demo --data-dir /tmp/wsd-demo`.
 
 ### Windows
 
 See the **[Windows Setup Guide](packaging/windows/README.md)** for the desktop launcher, source setup, portable builds, and screenshots. Choose **Start Monitoring** for real activity or **Start Demo** for sample data. Real monitoring requests Administrator access.
 
-### Verify D4 on Linux
+### Verify on Linux
 
-1. **Track a file.** In a second terminal, run `sample=$(mktemp /tmp/wsd-io.XXXXXX)`, then `head -c 1048576 /dev/zero > "$sample"` and `echo "$sample"`. In **File I/O Monitoring**, choose **Live backend**, paste the printed path and click **Track path**. You can also track a directory to subscribe to the regular files currently under it.
+1. **Track a file.** In a second terminal, run `sample=$(mktemp /tmp/wsd-io.XXXXXX)`, then `head -c 1048576 /dev/zero > "$sample"` and `echo "$sample"`. In **File I/O Monitoring**, make sure **Demo Mode** is off (**LIVE**), paste the printed path and click **Track path**. You can also track a directory to subscribe to the regular files currently under it.
 2. **Observe reads.** Allow eight seconds for the first measurement window. In the same terminal, run `for i in {1..15}; do dd if="$sample" of=/dev/null bs=64K status=none; sleep 1; done` in Bash. During the loop, click **Refresh file activity** and check the file’s read bytes and operations.
 3. **Generate placement advice.** For a real RAID0 recommendation, configure one mergerfs pool with HDD and SSD branches. Repeat the tracking and read steps with a disposable file on the HDD accessed through its pool path. Keep it active through a complete 60-second collection window, then select **RAID 0 / File-Level Pooling** and **Generate recommendations**. The result depends on file activity, device identification and free SSD capacity. [mergerfs setup](backend/linux/mergerfs_setup.txt)
 4. **Verify a manual move.** For example, if the pool path is `/srv/pool/docs/sample.bin` and the SSD branch is `/mnt/ssd`, first confirm that `/mnt/ssd/docs` exists, the target filename is unused, and writers have closed the file. Select the file in **File I/O Monitoring**, enter `/mnt/ssd` as the destination branch and choose **Move selected file**. After completion, verify that `/mnt/ssd/docs/sample.bin` exists, the old HDD branch copy is gone, and `/srv/pool/docs/sample.bin` is still readable.
 5. **Move a recommendation.** On **Recommendations**, click **Move File** on an eligible RAID0 suggestion, review the source and destination, then choose **Confirm Move**. The card shows progress and whether the move completed or failed. **Show Move Preview** demonstrates the confirmation using a sample card without moving a file.
+6. **Cancel a move.** While a move is running, click **Request cancellation**. The card reports whether the backend confirmed the cancellation; the source file stays in place.
+7. **Copy to the SSD cache.** Choose **Generate using** Algorithm 2 · SSD Caching and generate recommendations. On an eligible card click **Copy to SSD Cache**, confirm, and wait for **Copy completed**. Check that the file now exists on the SSD branch and the HDD original is unchanged.
 
 ## Testing the Main Features
 
@@ -93,7 +97,10 @@ See the **[Windows Setup Guide](packaging/windows/README.md)** for the desktop l
 |---|---|---|
 | US-01: Real-Time Process I/O | Real | Open **Disk Usage Statistics**, locate the **Application I/O** table, search by process name or PID, and observe read/write activity. |
 | US-02: Historical I/O | Real | Select a process in **Application I/O** or under **Process I/O History**, and observe its historical activity. |
-| US-05: Storage Recommendations | Demo | Open **Main Dashboard**, click **Refresh Recommendations**, and review the generated sample-data recommendations. |
+| US-05: Storage Recommendations | Demo | Turn on **Demo Mode**, open **Recommendations**, choose an algorithm and click **Generate recommendations**. Use **Interactive D5 demo controls** to try a successful, slow-start or failed simulated move. |
+| US-03: File move | Windows Real | Run WSD with Administrator access. In **File I/O Monitoring**, select a file, enter an absolute destination path on another drive whose folder exists, click **Move selected file**, and watch the progress bar. |
+| US-03: File move | Linux Real | With a mergerfs pool, select a pool file in **File I/O Monitoring**, enter the destination branch and click **Move selected file**, or use **Move File** on a RAID 0 recommendation. |
+| US-05: SSD cache copy | Linux Real | Generate Algorithm 2 recommendations and click **Copy to SSD Cache** on an eligible card. |
 | US-05: Storage Recommendations | Windows Real | Run WSD with Administrator access, generate file read activity on an HDD, and refresh recommendations. |
 | US-05: Storage Recommendations | Linux Real | Configure a mergerfs pool for RAID0 mode, track a file or folder on the pool, generate read activity, and refresh recommendations after activity has been collected. |
 
@@ -117,8 +124,9 @@ For detailed component interfaces and data structures, see [API Contracts](docs/
 ## Current Limitations
 
 - Linux file I/O monitoring requires users to select files or folders to track. RAID0 file placement requires an existing mergerfs pool.
-- Windows supports file activity monitoring and recommendations. Recommended file moves are currently supported by the Linux backend.
-- SSD caching recommendations are available through the algorithm interface; cache execution is not implemented.
+- File moves work on Linux (between mergerfs branches) and Windows (to an existing folder on another drive). Copying to the SSD cache is Linux only.
+- SSD caching copies the file to the SSD; WSD does not route reads itself. Read preference comes from the mergerfs `category.search=newest` setting, and WSD does not keep the SSD copy in sync if the original changes.
+- Demo Mode runs entirely in the browser; it does not show real devices or change files.
 - Predictive recommendations depend on the availability and quality of historical file activity.
 - Physical RAID creation is outside the current implementation.
 
