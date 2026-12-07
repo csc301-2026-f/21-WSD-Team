@@ -330,9 +330,9 @@ class MoveHandle:
     def is_running(self) -> bool:
         with self._state_lock:
             match self.status:
-                case MoveStatus.RUNNING, MoveStatus.PENDING:
+                case MoveStatus.RUNNING | MoveStatus.PENDING:
                     return True
-                case MoveStatus.FAILED, MoveStatus.COMPLETED:
+                case MoveStatus.FAILED | MoveStatus.COMPLETED:
                     return False
                 case MoveStatus.COPPIED:
                     return self.error is None
