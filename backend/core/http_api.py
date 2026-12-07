@@ -3,7 +3,7 @@
 from flask import Flask, jsonify, request
 from .response import success_response, fail_response
 from datetime import datetime
-from service import CoreError
+from .service import CoreError
 import os
 
 def is_valid_utc(value):
