@@ -113,7 +113,6 @@ class EndToEndDemoTests(unittest.TestCase):
         self.assertEqual(self.get_data("/api/v1/recommendations?mode=raid0"), refreshed)
         self.assertEqual(self.get_data("/api/v1/recommendations?mode=ssd_caching"), [])
 
-    @unittest.expectedFailure  # Known bug (see GitHub Issue): remove this line once fixed
     def test_refreshing_twice_does_not_duplicate_recommendations(self):
         self.get_data("/api/v1/recommendations/refresh", method="post")
         latest = self.get_data("/api/v1/recommendations/refresh", method="post")

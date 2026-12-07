@@ -220,6 +220,7 @@ CREATE TABLE IF NOT EXISTS file_move_records (
     recommendation_id TEXT,
     host_id TEXT NOT NULL,
     file_id TEXT,
+    action TEXT NOT NULL DEFAULT 'move' CHECK (action IN ('move', 'copy')), -- 'move' or 'copy'
     source_path TEXT NOT NULL,
     target_path TEXT NOT NULL,
     source_device_id TEXT,
@@ -348,13 +349,13 @@ Registers or updates a watched file or directory path. On conflict on `path`, up
 Returns registered subscriptions, optionally filtered by status (`'active'`, `'paused'`, `'removed'`).
 
 #### `save_file_move_record(record: Dict[str, Any]) -> None`
-Creates or updates a file migration record. On conflict on `move_id`, updates `bytes_moved`, `status`, `error_message`, and timestamps.
+Creates or updates a file move or copy record (`action` in `{"move", "copy"}`, defaulting to `"move"` if omitted). On conflict on `move_id`, updates `bytes_moved`, `status`, `error_message`, timestamps, and `action` (preserving existing `action` when omitted).
 
 #### `get_incomplete_file_moves() -> List[Dict[str, Any]]`
-Returns all moves with `status IN ('approved', 'in_progress')` ordered by `updated_at_utc ASC`. This is a database query; CORE does not currently call it on startup or resume the returned moves.
+Returns all moves and copies with `status IN ('approved', 'in_progress')` ordered by `updated_at_utc ASC`. This is a database query; CORE does not currently call it on startup or resume the returned transfers.
 
-#### `list_file_move_records(status: Optional[str] = None, limit: int = 100) -> List[Dict[str, Any]]`
-Returns historical migration jobs, ordered by `updated_at_utc DESC`.
+#### `list_file_move_records(status: Optional[str] = None, limit: int = 100, action: Optional[str] = None) -> List[Dict[str, Any]]`
+Returns historical move/copy jobs, optionally filtered by `status` and/or `action`, ordered by `updated_at_utc DESC`.
 
 ---
 
@@ -364,7 +365,7 @@ Returns historical migration jobs, ordered by `updated_at_utc DESC`.
 Saves and loads key-value application settings. Complex types (dictionaries, lists, booleans, floats) are serialized and deserialized via JSON.
 
 #### `save_recommendations(items: List[Dict[str, Any]]) -> None` / `list_recommendations(mode: Optional[str] = None) -> List[Dict[str, Any]]`
-Stores algorithm placement recommendations. Upserts on `recommendation_id`. Automatically serializes and deserializes JSON fields (`estimated_benefit`, `constraints`).
+Stores the latest batch of algorithm placement recommendations per `mode`. Replaces stale rows for each `mode` present in `items` (preserving other modes) and upserts matching `recommendation_id` rows. Automatically serializes and deserializes JSON fields (`estimated_benefit`, `constraints`).
 
 ---
 
@@ -380,7 +381,7 @@ Stores algorithm placement recommendations. Upserts on `recommendation_id`. Auto
 ## 7. Current Limitations
 
 1. **Pruning Daemon:** Automatic 7-day telemetry pruning is currently triggered manually or on schedule by CORE; the repository does not spawn its own background pruning thread.
-2. **Dynamic Schema Migration:** Schema initialization uses `schema.sql`. Column additions (such as adding new gap metrics) on pre-existing non-volatile user databases require a lightweight SQLite migration script or rebuilding the database file.
+2. **Dynamic Schema Migration:** Schema initialization runs `schema.sql` and automatically applies additive `ALTER TABLE ... ADD COLUMN` migrations for known column additions (`file_activity.read_average_gap`, `file_activity.write_average_gap`, `file_move_records.action`, `devices.mount_points`). Structural changes (such as altering constraints or removing/renaming columns) on pre-existing user databases would still require a migration script or rebuilding the database file.
 
 ---
 

@@ -49,11 +49,19 @@
                 <span id="file-data-tag" class="file-data-tag">Live API data</span>
             </div>
             <div class="toolbar file-io-source-toolbar">
-                <label for="file-data-source">Data source</label>
-                <select id="file-data-source"><option value="live">Live backend</option><option value="mock">Mock preview</option></select>
                 <span id="file-source-status" class="file-source-status" role="status" aria-live="polite"></span>
             </div>
-            <p class="file-schema-note">This uses the shared device/process mock-data setting for this page session; recommendations always use the live API.</p>
+            <p class="file-schema-note">Demo Mode uses local sample data and simulated actions. Live Mode reads from the backend.</p>
+            <details id="file-demo-controls" class="demo-controls" hidden>
+                <summary>Interactive movement demo</summary>
+                <p>This represents a simulated 2.4 GiB file move between demo drives; no real file is changed. After a run, reset the simulation and refresh this page to restore the initial demo view.</p>
+                <div class="demo-controls-row">
+                    <label for="file-demo-scenario">Movement scenario</label>
+                    <select id="file-demo-scenario"><option value="success">Complete in about 24 seconds</option><option value="small-progress">Start at 0.5%, then complete</option><option value="failure">Simulate a failed movement</option></select>
+                    <button id="file-demo-reset" type="button" class="secondary-button">Reset simulation</button>
+                </div>
+                <p id="file-demo-status" role="status" aria-live="polite">Demo controls are ready.</p>
+            </details>
             <div class="toolbar file-io-refresh-toolbar">
                 <button id="file-refresh-button" type="button">Refresh file activity</button>
                 <span id="file-updated-status" class="status-note">Waiting for the first response.</span>
@@ -73,7 +81,7 @@
                     <tbody id="file-activity-body"><tr><td colspan="10">Loading file activity...</td></tr></tbody>
                 </table>
             </div>
-            <p class="file-schema-note">Long paths are truncated in the table; focus or hover a path to see its full value. File activity records do not include process attribution.</p>
+            <p class="file-schema-note">Long paths are truncated in the table; focus or hover a path to see its full value. Live records do not include process attribution; Demo Mode shows an illustrative process name.</p>
         </section>
 
         <section class="data-panel linux-only" aria-labelledby="file-subscriptions-title">
@@ -103,9 +111,20 @@
                 <div class="toolbar">
                     <input id="file-move-destination" type="text" autocomplete="off" placeholder="Absolute destination mount path">
                     <button id="file-move-button" type="button" disabled>Move selected file</button>
+                    <button id="file-move-cancel-button" class="secondary-button" type="button" hidden disabled>Request cancellation</button>
+                </div>
+                <div id="file-move-progress" class="file-move-progress" hidden aria-live="polite">
+                    <div class="file-move-progress-details">
+                        <strong id="file-move-progress-file" class="file-move-progress-file"></strong>
+                        <span id="file-move-progress-destination" class="file-move-progress-destination"></span>
+                    </div>
+                    <div id="file-move-progress-track" class="recommendation-move-progress-track" role="progressbar" aria-label="File move progress" aria-valuemin="0" aria-valuemax="100" aria-valuetext="Move in progress; percentage not reported">
+                        <span id="file-move-progress-fill" class="recommendation-move-progress-fill"></span>
+                    </div>
+                    <span id="file-move-progress-value" class="recommendation-move-progress-value">Progress unavailable</span>
                 </div>
                 <p id="file-move-status" class="status-note" role="status" aria-live="polite">File movement availability has not been checked. A destination branch must already contain the matching parent directory.</p>
-                <p class="file-schema-note">The destination branch must already contain the matching parent directory. WSD does not expose a cancellation route for an in-progress move yet.</p>
+                <p class="file-schema-note">The destination branch must already contain the matching parent directory. A cancellation request is available during a live move; the action-status response determines the final outcome.</p>
             </div>
         </section>
 
@@ -118,9 +137,20 @@
                 <div class="toolbar">
                     <input id="file-move-destination-windows" type="text" autocomplete="off" placeholder="Absolute destination path">
                     <button id="file-move-button-windows" type="button" disabled>Move selected file</button>
+                    <button id="file-move-cancel-button-windows" class="secondary-button" type="button" hidden disabled>Request cancellation</button>
+                </div>
+                <div id="file-move-progress-windows" class="file-move-progress" hidden aria-live="polite">
+                    <div class="file-move-progress-details">
+                        <strong id="file-move-progress-file-windows" class="file-move-progress-file"></strong>
+                        <span id="file-move-progress-destination-windows" class="file-move-progress-destination"></span>
+                    </div>
+                    <div id="file-move-progress-track-windows" class="recommendation-move-progress-track" role="progressbar" aria-label="File move progress" aria-valuemin="0" aria-valuemax="100" aria-valuetext="Move in progress; percentage not reported">
+                        <span id="file-move-progress-fill-windows" class="recommendation-move-progress-fill"></span>
+                    </div>
+                    <span id="file-move-progress-value-windows" class="recommendation-move-progress-value">Progress unavailable</span>
                 </div>
                 <p id="file-move-status-windows" class="status-note" role="status" aria-live="polite">File movement availability has not been checked. The destination directory must already exist.</p>
-                <p class="file-schema-note">WSD does not expose a cancellation route for an in-progress move yet.</p>
+                <p class="file-schema-note">The destination branch must already contain the matching parent directory. A cancellation request is available during a live move; the action-status response determines the final outcome.</p>
             </div>
         </section>
     </main>

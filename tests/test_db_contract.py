@@ -458,6 +458,37 @@ def test_save_recommendations_empty_list_is_noop(repo):
     repo.save_recommendations([])  # must not raise
     assert repo.list_recommendations() == []
 
+def test_save_recommendations_replaces_previous_batch_per_mode(repo):
+    first_raid = {
+        **RECOMMENDATION,
+        "recommendation_id": "raid0-ts1",
+        "mode": "raid0",
+        "created_at_utc": "2026-10-08T20:00:00Z",
+    }
+    second_raid = {
+        **RECOMMENDATION,
+        "recommendation_id": "raid0-ts2",
+        "mode": "raid0",
+        "created_at_utc": "2026-10-08T20:05:00Z",
+    }
+    ssd_rec = {
+        **RECOMMENDATION,
+        "recommendation_id": "ssd-ts1",
+        "mode": "ssd_caching",
+        "action": "cache",
+        "created_at_utc": "2026-10-08T20:00:00Z",
+    }
+
+    repo.save_recommendations([first_raid, ssd_rec])
+    # Refreshing raid0 with a new timestamped ID replaces old raid0 rows
+    # while leaving ssd_caching rows untouched.
+    repo.save_recommendations([second_raid])
+
+    raid_recs = repo.list_recommendations(mode="raid0")
+    ssd_recs = repo.list_recommendations(mode="ssd_caching")
+    assert [r["recommendation_id"] for r in raid_recs] == ["raid0-ts2"]
+    assert [r["recommendation_id"] for r in ssd_recs] == ["ssd-ts1"]
+
 
 # file_subscriptions / file_move_records (File migration & resume)
 
@@ -522,3 +553,50 @@ def test_file_move_record_lifecycle_and_resume(repo):
     completed = repo.list_file_move_records(status="completed")
     assert len(completed) == 1
     assert completed[0]["bytes_moved"] == 104857600
+    assert completed[0]["action"] == "move"
+
+
+def test_file_move_record_action_copy_and_validation(repo):
+    copy_rec = {
+        "move_id": "copy_1",
+        "action": "copy",
+        "source_path": "/hdd/model.bin",
+        "target_path": "/ssd/model.bin",
+        "bytes_total": 2048,
+        "bytes_moved": 512,
+        "status": "in_progress",
+    }
+    repo.save_file_move_record(copy_rec)
+    incomplete = repo.get_incomplete_file_moves()
+    assert len(incomplete) == 1
+    assert incomplete[0]["action"] == "copy"
+
+    # Progress update without re-specifying action must preserve 'copy'
+    repo.save_file_move_record({
+        "move_id": "copy_1",
+        "source_path": "/hdd/model.bin",
+        "target_path": "/ssd/model.bin",
+        "bytes_total": 2048,
+        "bytes_moved": 2048,
+        "status": "completed",
+    })
+    repo.save_file_move_record({
+        "move_id": "move_2",
+        "action": "move",
+        "source_path": "/hdd/other.bin",
+        "target_path": "/ssd/other.bin",
+        "status": "completed",
+    })
+
+    copies = repo.list_file_move_records(action="copy")
+    moves = repo.list_file_move_records(action="move")
+    assert [r["move_id"] for r in copies] == ["copy_1"]
+    assert [r["move_id"] for r in moves] == ["move_2"]
+
+    with pytest.raises(ValueError):
+        repo.save_file_move_record({
+            "move_id": "bad_1",
+            "action": "delete",
+            "source_path": "/hdd/bad.bin",
+            "target_path": "/ssd/bad.bin",
+        })

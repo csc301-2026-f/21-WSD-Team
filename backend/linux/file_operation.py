@@ -3,7 +3,7 @@
 import os
 import subprocess
 import threading
-from typing import Callable
+from typing import Callable, TypeVar
 
 from .models import ErrorCode
 from .constants import *
@@ -51,19 +51,14 @@ def resolve_mergerfs_path(source_path: str) -> tuple[str, str] | ErrorCode:
     return actual_path, relative_path.lstrip("/")
 
 
-class MoveHandle:
-    """
-    A file move running in the background, returned by start_mergerfs_move().
+class _TransferHandle:
+    """Track a background file transfer by polling its process and destination."""
 
-    None of the methods block except wait() and cancel(). The handle does not
-    use a background thread: progress is measured when progress() is called.
+    _failed_error: ErrorCode
+    _cancelled_error: ErrorCode
 
-    Attributes:
-        source_path: Path of the file inside the mergerfs mount.
-        actual_path: Path on the partition the file is being moved from.
-        destination_path: Path on the partition the file is being moved to.
-        total_bytes: Size of the file when the move started.
-    """
+    def _completed(self, returncode: int) -> bool:
+        raise NotImplementedError
 
     def __init__(self, source_path: str, actual_path: str, destination_path: str,
                  total_bytes: int, process: subprocess.Popen):
@@ -78,24 +73,12 @@ class MoveHandle:
         self._lock = threading.Lock()
 
     def is_running(self) -> bool:
-        """
-        :return: True while mv is still running
-        """
         with self._lock:
             self._update_locked()
             return self._result is None
 
     def progress(self) -> float:
-        """
-        Percentage of the file copied so far, from 0.0 to 100.0.
-
-        Measured as the destination file's size against the source size.
-        Stays at 99.9 at most until mv has finished, and is 100.0 only after
-        a successful move. After a failed or cancelled move, the last value
-        measured is returned.
-
-        :return: Percentage moved
-        """
+        """Return the fraction copied while running and 100.0 on success."""
         with self._lock:
             self._update_locked()
             if self._result == self.destination_path:
@@ -111,17 +94,14 @@ class MoveHandle:
             return self._last_progress
 
     def result(self) -> str | ErrorCode | None:
-        """
-        :return: None while still running; then the destination path on
-                 success, or ErrorCode.MOVE_FAILED / ErrorCode.MOVE_CANCELLED
-        """
+        """Return None while running, then the destination path or an error."""
         with self._lock:
             self._update_locked()
             return self._result
 
     def wait(self, timeout: float | None = None) -> str | ErrorCode | None:
         """
-        Block until the move finishes, or until timeout seconds have passed.
+        Block until the transfer finishes, or until timeout seconds have passed.
 
         :param timeout: Seconds to wait, or None to wait until finished
         :return: Same as result(); None if the timeout passed first
@@ -133,17 +113,7 @@ class MoveHandle:
         return self.result()
 
     def cancel(self) -> bool:
-        """
-        Stop the move.
-
-        If the original file is still on the source partition, the partial
-        copy on the destination is deleted and the result becomes
-        ErrorCode.MOVE_CANCELLED. If mv had already finished moving the file,
-        the move counts as successful and nothing is deleted.
-
-        :return: True if the move was cancelled, False if it had already
-                 finished (successfully or not)
-        """
+        """Stop the transfer and remove its partial destination if cancelled."""
         with self._lock:
             self._update_locked()
             if self._result is not None:
@@ -156,12 +126,12 @@ class MoveHandle:
                 self._process.kill()
                 self._process.wait()
 
-            if os.path.lexists(self.actual_path):
+            if not self._completed(self._process.returncode):
                 try:
                     os.remove(self.destination_path)
                 except OSError:
                     pass
-                self._result = ErrorCode.MOVE_CANCELLED
+                self._result = self._cancelled_error
                 return True
 
             self._result = self.destination_path
@@ -174,11 +144,29 @@ class MoveHandle:
         if returncode is None:
             return
 
-        moved = not os.path.lexists(self.actual_path) and os.path.lexists(self.destination_path)
-        if returncode == 0 or moved:
-            self._result = self.destination_path
-        else:
-            self._result = ErrorCode.MOVE_FAILED
+        self._result = self.destination_path if self._completed(returncode) else self._failed_error
+
+
+class MoveHandle(_TransferHandle):
+    """A background mergerfs move."""
+
+    _failed_error = ErrorCode.MOVE_FAILED
+    _cancelled_error = ErrorCode.MOVE_CANCELLED
+
+    def _completed(self, returncode: int) -> bool:
+        return returncode == 0 or (
+            not os.path.lexists(self.actual_path) and os.path.lexists(self.destination_path)
+        )
+
+
+class CopyHandle(_TransferHandle):
+    """A background mergerfs copy."""
+
+    _failed_error = ErrorCode.COPY_FAILED
+    _cancelled_error = ErrorCode.COPY_CANCELLED
+
+    def _completed(self, returncode: int) -> bool:
+        return returncode == 0
 
 
 def start_mergerfs_move(source_path: str, destination_mount: str) -> MoveHandle | ErrorCode:
@@ -194,9 +182,23 @@ def start_mergerfs_move(source_path: str, destination_mount: str) -> MoveHandle 
     :param destination_mount: Absolute mount point of the destination partition
     :return: MoveHandle for the running move, or an ErrorCode if it could not
              start: INVALID_PATH, PATH_NOT_ABSOLUTE, FILE_NOT_FOUND, NOT_A_DIRECTORY,
-             NOT_ON_MERGERFS, ALREADY_ON_DESTINATION, DESTINATION_EXISTS or
+             NOT_ON_MERGERFS, ALREADY_ON_DESTINATION, FILE_ALREADY_EXISTS or
              MOVE_FAILED (mv could not be run)
     """
+    return _start_mergerfs_transfer(source_path, destination_mount, MoveHandle)
+
+
+def start_mergerfs_copy(source_path: str, destination_mount: str) -> CopyHandle | ErrorCode:
+    """Copy to the same relative path on another partition and return immediately."""
+    return _start_mergerfs_transfer(source_path, destination_mount, CopyHandle)
+
+
+_Handle = TypeVar("_Handle", MoveHandle, CopyHandle)
+
+
+def _start_mergerfs_transfer(
+    source_path: str, destination_mount: str, handle_type: type[_Handle],
+) -> _Handle | ErrorCode:
     for path in (source_path, destination_mount):
         error = validate_tracking_path(path)
         if error is not None:
@@ -215,23 +217,38 @@ def start_mergerfs_move(source_path: str, destination_mount: str) -> MoveHandle 
     if os.path.realpath(actual_path) == os.path.realpath(destination_path):
         return ErrorCode.ALREADY_ON_DESTINATION
     if os.path.lexists(destination_path):
-        return ErrorCode.DESTINATION_EXISTS
+        return ErrorCode.FILE_ALREADY_EXISTS
 
     try:
         total_bytes = os.path.getsize(actual_path)
     except OSError:
         return ErrorCode.FILE_NOT_FOUND
 
+    if handle_type is CopyHandle:
+        # Claim the destination before launching cp so concurrent copies cannot overwrite it.
+        try:
+            fd = os.open(destination_path, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
+            os.close(fd)
+        except FileExistsError:
+            return ErrorCode.FILE_ALREADY_EXISTS
+        except OSError:
+            return ErrorCode.COPY_FAILED
+        command = ["cp", "-p"]
+    else:
+        command = ["mv"]
+
     try:
         process = subprocess.Popen(
-            ["mv", "--", actual_path, destination_path],
+            [*command, "--", actual_path, destination_path],
             stdout=subprocess.DEVNULL,
             stderr=subprocess.DEVNULL,
         )
     except OSError:
-        return ErrorCode.MOVE_FAILED
+        if handle_type is CopyHandle:
+            os.unlink(destination_path)
+        return handle_type._failed_error
 
-    return MoveHandle(source_path, actual_path, destination_path, total_bytes, process)
+    return handle_type(source_path, actual_path, destination_path, total_bytes, process)
 
 
 def move_mergerfs_file(
@@ -252,6 +269,25 @@ def move_mergerfs_file(
              ErrorCode (see start_mergerfs_move; also MOVE_FAILED if mv fails)
     """
     handle = start_mergerfs_move(source_path, destination_mount)
+    return _wait_for_transfer(handle, on_progress, progress_interval)
+
+
+def copy_mergerfs_file(
+    source_path: str,
+    destination_mount: str,
+    on_progress: Callable[[float], None] | None = None,
+    progress_interval: float = DEFAULT_PROGRESS_INTERVAL,
+) -> str | ErrorCode:
+    """Copy a mergerfs file and wait, reporting progress as it changes."""
+    handle = start_mergerfs_copy(source_path, destination_mount)
+    return _wait_for_transfer(handle, on_progress, progress_interval)
+
+
+def _wait_for_transfer(
+    handle: _TransferHandle | ErrorCode,
+    on_progress: Callable[[float], None] | None,
+    progress_interval: float,
+) -> str | ErrorCode:
     if isinstance(handle, ErrorCode):
         return handle
 

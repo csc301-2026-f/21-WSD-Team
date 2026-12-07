@@ -291,3 +291,5 @@ class ErrorCode(IntEnum):
     MOVE_FAILED = 16
     MOVE_CANCELLED = 17
     INVALID_PATH = 18
+    COPY_FAILED = 19
+    COPY_CANCELLED = 20

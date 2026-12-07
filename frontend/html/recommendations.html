@@ -6,8 +6,19 @@
 </head><body>
     <button id="navOpenButton" type="button" aria-label="Open navigation">☰</button><nav id="mainSidenav" class="sidenav" aria-label="Main navigation"></nav>
     <main><header class="page-intro"><h1>Recommendations</h1><p>Review advisory storage recommendations and the information provided with each result.</p></header>
-        <section class="data-panel"><div class="toolbar"><label for="recommendation-mode">Mode</label><select id="recommendation-mode"><option value="">All modes</option><option value="raid0">RAID 0 / File-Level Pooling</option><option value="ssd_caching">SSD Caching</option></select><label for="recommendation-filter">Filter</label><input id="recommendation-filter" type="search" placeholder="File, device, reason, or mode"><label for="recommendation-sort">Sort</label><select id="recommendation-sort"><option value="date">Newest first</option><option value="benefit">Estimated benefit</option></select><button id="refresh-recommendations-button" type="button">Generate recommendations</button><button id="toggle-move-demo-button" type="button" aria-pressed="false" title="Show a sample move card. Confirming it will not send a file move request.">Show Move Preview</button></div>
-            <p id="recommendations-status" role="status" class="status-note">Loading saved recommendations…</p><p class="notice">Mode filters load saved recommendations from the matching API query. Generate recommendations runs the backend policy for the selected mode; with All modes selected, it generates RAID 0 / file-level pooling recommendations. Recommendations are advisory; generating one does not move files or change storage configuration.</p><div id="recommendations-container" class="recommendations-container"></div>
+        <section class="data-panel"><div class="toolbar"><label for="recommendation-mode">Generate using</label><select id="recommendation-mode" aria-describedby="recommendation-mode-help"><option value="raid0">Algorithm 1 · RAID 0 / File-Level Pooling</option><option value="ssd_caching">Algorithm 2 · SSD Caching</option></select><label for="recommendation-filter">Filter</label><input id="recommendation-filter" type="search" placeholder="File, device, reason, or mode"><label for="recommendation-sort">Sort</label><select id="recommendation-sort"><option value="date">Newest first</option><option value="benefit">Estimated benefit</option></select><button id="refresh-recommendations-button" type="button">Generate recommendations</button><button id="toggle-move-demo-button" type="button" aria-pressed="false" title="Show a sample move card. Confirming it will not send a file move request.">Show Move Preview</button></div>
+            <p id="recommendation-mode-help" class="mode-capability-note">Choosing an algorithm and generating recommendations sends that policy with the request. The API has no global active-algorithm setting; this selector does not change storage configuration.</p>
+            <details id="recommendation-demo-controls" class="demo-controls" hidden>
+                <summary>Interactive D5 demo controls</summary>
+                <p>This shows a simulated 2.4 GiB file move; no real file is changed or sent to the backend. After a run, reset the simulation and refresh this page to restore the initial demo view.</p>
+                <div class="demo-controls-row">
+                    <label for="recommendation-demo-scenario">Movement scenario</label>
+                    <select id="recommendation-demo-scenario"><option value="success">Complete in about 24 seconds</option><option value="small-progress">Start at 0.5%, then complete</option><option value="failure">Simulate a failed movement</option></select>
+                    <button id="recommendation-demo-reset" type="button" class="secondary-button">Reset simulation</button>
+                </div>
+                <p id="recommendation-demo-status" role="status" aria-live="polite">Demo controls are ready.</p>
+            </details>
+            <p id="recommendations-status" role="status" class="status-note">Loading saved recommendations…</p><div id="recommendations-container" class="recommendations-container"></div>
         </section>
     </main>
     <div id="movement-toast-stack" class="movement-toast-stack" aria-live="polite" aria-atomic="false"></div>

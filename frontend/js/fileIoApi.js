@@ -129,6 +129,7 @@ export function normalizeFileActivity(records) {
             name: fileName(path),
             deviceId: stringField(rawDeviceId),
             source: stringField(firstValue(row.source, row.collector)),
+            processName: stringField(firstValue(row.process_name, row.processName)),
             windowStartUtc: windowStartUtc ?? null,
             windowEndUtc: windowEndUtc ?? null,
             observedAt: observedAt ?? null,

@@ -20,17 +20,17 @@
     <main>
         <header class="page-intro">
             <h1>Storage Configuration</h1>
-            <p>Compare storage optimization modes and review what this WSD backend supports.</p>
+            <p>Review the storage capabilities WSD can detect and the operations the backend currently exposes.</p>
         </header>
 
         <section class="mode-panel" aria-labelledby="mode-selector-title">
             <div class="mode-panel-heading">
                 <div>
                     <p class="mode-eyebrow">STORAGE OPTIMIZATION</p>
-                    <h2 id="mode-selector-title">Choose a mode</h2>
-                    <p>Select a card to preview your preference. Switching is not connected to the backend yet.</p>
+                    <h2 id="mode-selector-title">Choose a recommendation algorithm</h2>
+                    <p>Selecting a card generates recommendations with the matching backend policy. This does not activate or reconfigure storage.</p>
                 </div>
-                <span class="mode-preview-tag">Local preview</span>
+                <span class="mode-preview-tag">Saved in this browser</span>
             </div>
 
             <fieldset class="mode-options" aria-describedby="mode-selection-note">
@@ -43,7 +43,7 @@
                             <span class="mode-selection-mark" aria-hidden="true">✓</span>
                         </span>
                         <span class="mode-title">RAID 0 <span>/ File-Level Pooling</span></span>
-                        <span class="mode-description">Conceptually, mergerfs would expose several independent filesystems through one namespace. Files stay whole on an underlying drive; a mergerfs policy determines placement. This is not block-level striping.</span>
+                        <span class="mode-description">MergerFS can expose independent filesystems through one namespace. Files stay whole on an underlying drive and placement follows a mergerfs policy. This is not block-level striping.</span>
                         <span class="storage-diagram pooling-diagram" role="img" aria-label="Conceptual mergerfs namespace: three separate drives each store different files and are accessible through the unified mount point slash pool. Files are not striped across drives.">
                             <span class="pooling-visual">
                                 <span class="pooling-sources">
@@ -71,10 +71,11 @@
                             <span class="mode-selection-mark" aria-hidden="true">✓</span>
                         </span>
                         <span class="mode-title">SSD Caching</span>
-                        <span class="mode-description">An SSD cache could keep frequently accessed data for faster access. WSD does not currently route requests to a cache or execute caching.</span>
-                        <span class="storage-diagram cache-diagram" role="img" aria-label="Conceptual SSD cache, planned only; WSD does not currently implement cache routing or execution.">
+                        <span class="mode-description">WSD supports Algorithm 2 for analyzing file activity and generating SSD caching recommendations. It does not yet route I/O through a cache or execute cache migrations.</span>
+                        <span class="storage-diagram cache-diagram" role="img" aria-label="SSD caching recommendation support: Algorithm 2 can recommend files for possible caching; WSD does not route I/O through a cache or execute cache migrations.">
                             <span class="cache-concept-ssd" aria-hidden="true"><span class="ssd-glyph">SSD</span></span>
-                            <span class="cache-concept-label">Concept only · not active in WSD</span>
+                            <span class="cache-concept-label">Algorithm 2 · recommendations supported</span>
+                            <span class="cache-execution-label">Cache routing and execution unavailable</span>
                         </span>
                         <span class="mode-status-row">
                             <span id="cache-status-badge" class="mode-status-badge" data-state="loading">Checking backend…</span>
@@ -84,8 +85,9 @@
                 </label>
             </fieldset>
 
-            <p id="mode-selection-note" class="mode-selection-note" role="status" aria-live="polite">RAID 0 / File-Level Pooling selected for this page preview. This does not change system configuration.</p>
-            <p class="mode-capability-note">A selected card is only a local interface preference. WSD currently has no storage-mode configuration endpoint, so neither selection activates or changes a storage mode.</p>
+            <p id="mode-selection-note" class="mode-selection-note" role="status" aria-live="polite">Algorithm 1 is selected for recommendation generation. This does not change active storage configuration.</p>
+            <button id="retry-mode-refresh" class="secondary-button mode-retry-button" type="button" hidden>Retry recommendation refresh</button>
+            <p class="mode-capability-note">The backend selects the recommendation policy per request. There is no backend endpoint for a global active-algorithm preference or for enabling either storage mode; this page saves the preferred policy in browser storage.</p>
             <p id="configuration-status" role="status" class="status-note mode-load-status">Checking backend capabilities…</p>
         </section>
 
@@ -94,11 +96,11 @@
             <div class="implementation-grid">
                 <article class="implementation-item">
                     <h3>File-level pooling</h3>
-                    <p>WSD includes RAID 0 placement recommendation logic. The backend does not integrate mergerfs or expose pool mount configuration, so a unified pool is not currently provided.</p>
+                    <p><strong>Algorithm 1.</strong> The Linux backend can detect an existing MergerFS pool and execute file moves between its branches. WSD does not create, format, mount, or configure the pool. This is file-level placement, not striped RAID 0.</p>
                 </article>
                 <article class="implementation-item">
                     <h3>SSD caching</h3>
-                    <p>A caching selection helper exists in the algorithm code, but cache routing, coherency, and execution are not implemented or wired into the active API.</p>
+                    <p><strong>Algorithm 2 is supported.</strong> WSD analyzes file activity and can generate SSD caching recommendations. Cache routing, data migration, activation, and active-cache status are not currently implemented or exposed through the API.</p>
                 </article>
             </div>
         </section>

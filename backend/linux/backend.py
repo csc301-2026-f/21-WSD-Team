@@ -224,7 +224,15 @@ class LinuxBackend:
                                   e.g. "/run/media/wisky/test1"
         :return: MoveHandle for the running move, or an ErrorCode if it could not
                  start: PATH_NOT_ABSOLUTE, FILE_NOT_FOUND, NOT_A_DIRECTORY,
-                 NOT_ON_MERGERFS, ALREADY_ON_DESTINATION, DESTINATION_EXISTS or
+                 NOT_ON_MERGERFS, ALREADY_ON_DESTINATION, FILE_ALREADY_EXISTS or
                  MOVE_FAILED
         """
         return start_mergerfs_move(file_path, destination_mount)
+
+    def start_copy_file(self, file_path: str, destination_mount: str) -> CopyHandle | ErrorCode:
+        """Start copying a mergerfs file to the same relative path on another partition.
+
+        The destination parent must exist and the destination path must be unused.
+        Use the returned handle to check progress, wait for completion, or cancel.
+        """
+        return start_mergerfs_copy(file_path, destination_mount)
