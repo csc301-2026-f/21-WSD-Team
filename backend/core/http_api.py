@@ -3,6 +3,7 @@
 from flask import Flask, jsonify, request
 from .response import success_response, fail_response
 from datetime import datetime
+from service import CoreError
 import os
 
 def is_valid_utc(value):
@@ -103,8 +104,8 @@ def create_http_api(core_service):
         destination_mount = action.get("destination_mount")
         recommendation_id = action.get("recommendation_id")
         move_id = core_service.execute_movement(file_path, destination_mount, recommendation_id)
-        if move_id is None:
-            response = fail_response("INVALID_DESTINATION", "Cannot determine destination mount")
+        if isinstance(move_id, CoreError):
+            response = fail_response("INVALID_MOVEMENT", move_id.code)
             return jsonify(response)
         response = success_response(move_id)
         return jsonify(response)
@@ -116,8 +117,8 @@ def create_http_api(core_service):
         destination_mount = action.get("destination_mount")
         recommendation_id = action.get("recommendation_id")
         copy_id = core_service.execute_copy(file_path, destination_mount, recommendation_id)
-        if copy_id is None:
-            response = fail_response("INVALID_DESTINATION", "Cannot determine destination mount")
+        if isinstance(copy_id, CoreError):
+            response = fail_response("INVALID_COPY", copy_id.code)
             return jsonify(response)
         response = success_response(copy_id)
         return jsonify(response)

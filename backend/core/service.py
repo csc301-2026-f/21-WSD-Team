@@ -11,6 +11,10 @@ import subprocess
 
 logger = logging.getLogger(__name__)
 
+class CoreError:
+    def __init__(self, code):
+        self.code = code
+
 class CoreService:
     def __init__(self, agent, algorithm, database, capabilities=None, demo_mode = False, host_id = None):
         self.agent = agent
@@ -254,7 +258,7 @@ class CoreService:
                                                 "status": "removed"})
         del self.track_folders[path]
 
-    def execute_movement(self, file_path, destination_mount, recommendation_id = None):
+    def execute_movement(self, file_path, destination_mount, recommendation_id = None) -> str | CoreError:
         """
         Execute file movement
         """
@@ -262,16 +266,21 @@ class CoreService:
             recommendation = next((item for item in self.database.list_recommendations()
                                    if item["recommendation_id"] == recommendation_id), None)
             if recommendation is None or recommendation["action"] != "move":
-                raise RuntimeError("Invalid move recommendation")
+                logger.error("Invalid move recommendation")
+                error = CoreError("Invalid move recommendation")
+                return error
             if isinstance(self.agent, LinuxAgentAdapter):
                 file_path = next((file.absolute_path for file in self.agent.list_tracked_files()
                                   if str(file.file_id) == str(recommendation["file_id"])), None)
                 if file_path is None:
-                    raise RuntimeError("Recommended file not found")
+                    logger.error("Recommended file not found")
+                    error = CoreError("Recommended file not found")
+                    return error
                 mounts = self.get_mergerfs_pool_mounts().get(recommendation["target_device_id"], [])
                 if len(mounts) != 1:
                     logger.error("Cannot determine destination mount")
-                    return None
+                    error = CoreError("Cannot determine destination mount")
+                    return error
                 destination_mount = mounts[0]
             else:
                 current = datetime.now(timezone.utc)
@@ -281,13 +290,16 @@ class CoreService:
                 file_path = next((activity["path"] for activity in file_activity
                                   if str(activity["file_id"]) == str(recommendation["file_id"])), None)
                 if file_path is None:
-                    raise RuntimeError("Recommended file not found")
+                    logger.error("Recommended file not found")
+                    error = CoreError("Recommended file not found")
+                    return error
                 devices = self.agent.get_devices()
                 mounts = next((device["mount_points"] for device in devices
                                if str(device["device_id"]) == str(recommendation["target_device_id"])), [])
                 if len(mounts) != 1:
                     logger.error("Cannot determine destination mount")
-                    return None
+                    error = CoreError("Cannot determine destination mount")
+                    return error
                 destination_mount = mounts[0]
         move_id = str(uuid.uuid4())
         if isinstance(self.agent, LinuxAgentAdapter):
@@ -296,7 +308,8 @@ class CoreService:
             move_handle, error = self.agent.start_move(file_path, destination_mount)
             if error is not None:
                 logger.error(f"File movement error:{error.code.name}")
-                raise RuntimeError(f"File movement error:{error.code.name}")
+                error = CoreError(error.code.name)
+                return error
         self.movements[move_id] = move_handle
         record = {"move_id": move_id,
                   "recommendation_id": recommendation_id,
@@ -329,7 +342,8 @@ class CoreService:
             mounts = self.get_mergerfs_pool_mounts().get(recommendation["target_device_id"], [])
             if len(mounts) != 1:
                 logger.error("Cannot determine destination mount")
-                return None
+                error = CoreError("Cannot determine destination mount")
+                return error
             destination_mount = mounts[0]
         copy_id = str(uuid.uuid4())
         copy_handle = self.agent.start_copy_file(file_path, destination_mount)
