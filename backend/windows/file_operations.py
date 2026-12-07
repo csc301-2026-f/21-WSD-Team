@@ -311,7 +311,7 @@ class MoveHandle:
     def result(self) -> MoveResult | None:
         with self._state_lock:
             match self.status:
-                case MoveStatus.RUNNING, MoveStatus.PENDING:
+                case MoveStatus.RUNNING | MoveStatus.PENDING:
                     return None
                 case MoveStatus.FAILED:
                     return MoveResult(move_error=self.error)
@@ -326,13 +326,18 @@ class MoveHandle:
                             "Move ended without producing a result.",
                         ))
                     return self._result
+                case MoveStatus.CANCELLED:
+                    return MoveResult(move_error=MoveError(
+                        MoveErrorCode.MOVE_CANCELLED,
+                        "Move cancelled.",
+                    ))
 
     def is_running(self) -> bool:
         with self._state_lock:
             match self.status:
-                case MoveStatus.RUNNING, MoveStatus.PENDING:
+                case MoveStatus.RUNNING | MoveStatus.PENDING:
                     return True
-                case MoveStatus.FAILED, MoveStatus.COMPLETED:
+                case MoveStatus.FAILED | MoveStatus.COMPLETED | MoveStatus.CANCELLED:
                     return False
                 case MoveStatus.COPPIED:
                     return self.error is None

@@ -18,6 +18,13 @@ def is_valid_utc(value):
 def create_http_api(core_service):
     http_api= Flask(__name__)
 
+    @http_api.get("/api/v1/OS")
+    def get_OS():
+        system = core_service.getOS()
+        data = {"os":system}
+        response = success_response(data)
+        return jsonify(response)
+
     @http_api.get("/api/v1/devices")
     def get_all_devices():
         all_devices = core_service.get_devices()

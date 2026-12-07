@@ -14,10 +14,14 @@ if __name__ =="__main__":
             print(backend.get_file_activity(1))
             print(f"\n\n\n")
             sleep(1)"""
-        r"""backend.file_mover.move_file(
-                "C:\[...]\21-WSD-Team\backend\windows\__main__.py"
-                ,"D:"
-                ,progress_callback
-                ,cancel_call)"""
+        handle, err = backend.file_mover.start_move(
+                "C:\\Users\\eatehbaby\\ETWTest\\fedora.iso"
+                ,"C:"
+                ,"Users\\eatehbaby\\Desktop\\fedora.iso")
+        print(handle,"\n\n\n")
+        print(err,"\n\n\n")
+        while True:
+            print(handle.is_running(), "   ", handle.bytes_moved, "   ", handle.error, "   ", handle.status)
+            sleep(0.05)
     finally:
         backend.close()
