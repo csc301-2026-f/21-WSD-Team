@@ -295,8 +295,8 @@ class CoreService:
         else:
             move_handle, error = self.agent.start_move(file_path, destination_mount)
             if error is not None:
-                logger.error(f"File movement error:{error.code.name}")
-                raise RuntimeError(f"File movement error:{error.code.name}")
+                logger.error(f"File movement error:{error.code.name} error: {error.message} dest: {str(destination_mount)} source: {str(file_path)}")
+                raise RuntimeError(f"File movement error:{error.code.name} error: {error.message} dest: {str(destination_mount)} source: {str(file_path)}")
         self.movements[move_id] = move_handle
         record = {"move_id": move_id,
                   "recommendation_id": recommendation_id,
@@ -371,7 +371,7 @@ class CoreService:
                     result = result.destination_path
                 else:
                     result = result.move_error.code.name
-                    logger.error(f"File movement error: {result}")
+                    logger.error(f"File movement error: {result} {is_running}")
             return {"progress": progress, "is_running": is_running, "result": result}
 
 

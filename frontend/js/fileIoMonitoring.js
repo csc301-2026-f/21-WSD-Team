@@ -662,7 +662,7 @@ async function startFileMove() {
 }
 
 async function startFileMoveWindows() {
-    if (fileMoveCapability === null || !selectedFile?.path || isMockDataEnabled() || activeMoveActionId !== null || moveRequestPending) return;
+    if (fileMoveCapability === null || !selectedFile?.path || activeMoveActionId !== null || moveRequestPending) return;
 
     const destination = document.getElementById("file-move-destination-windows").value.trim();
     if (!destination) {
@@ -675,6 +675,9 @@ async function startFileMoveWindows() {
         return;
     }
 
+    const capabilityWarning = fileMoveCapability === false
+        ? " The backend reports file movement unavailable; the request may fail or start without returning a trackable action ID. Verify the file location before any retry."
+        : "";
     const demoMode = isDemoModeEnabled();
     if (!demoMode && !window.confirm(
         `Move ${selectedFile.path} to ${destination}? The destination branch must already contain the matching parent directory.${capabilityWarning}`
@@ -935,7 +938,6 @@ async function initialize() {
     });
     document.getElementById("file-move-button").addEventListener("click", startFileMove);
     document.getElementById("file-move-button-windows").addEventListener("click", startFileMoveWindows);
-    source.addEventListener("change", changeDataSource);
     document.getElementById("file-move-cancel-button").addEventListener("click", cancelActiveFileMove);
     document.getElementById("file-move-cancel-button-windows").addEventListener("click", cancelActiveFileMove);
     document.getElementById("file-demo-scenario")?.addEventListener("change", event => setDemoMoveScenario(event.target.value));
