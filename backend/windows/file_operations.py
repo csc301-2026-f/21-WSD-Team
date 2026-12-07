@@ -117,7 +117,7 @@ class WindowsFileMover:
             dst_mnt//src_path"""
         handle, mve = self.start_move(source_path, destination_mount, destination_rel_path)
         if handle is None: return MoveResult(move_error=mve)
-        while not handle.wait(timeout=0.1):
+        while not handle.wait(timeout_sec=0.1):
             if progress_callback is not None: progress_callback(handle.progress)
             if cancel_call is not None and cancel_call(): handle.cancel(0.1)
         if progress_callback is not None: progress_callback(handle.progress)
@@ -294,6 +294,7 @@ class MoveHandle:
         self.status = MoveStatus.PENDING
         self.error: MoveError | None = None
 
+        self._owns_temp = False
         self._result: MoveResult | None = None
         self._cancel_event = threading.Event()
         self._thread = threading.Thread(target=self._run, daemon=True)
@@ -360,6 +361,7 @@ class MoveHandle:
         try:
             with self._state_lock: self.status = MoveStatus.RUNNING
             with self.source_path.open("rb") as src, temp_path.open("xb") as dst:
+                self._owns_temp = True
                 while chunk := src.read(self.chunk_size):
                     if self._cancel_event.is_set():
                         with self._state_lock: 
@@ -378,6 +380,9 @@ class MoveHandle:
                     f"Move failed with exeption: {str(exc)}")
                 self.status = MoveStatus.FAILED
             return
+        finally:
+            if self.status in (MoveStatus.CANCELLED, MoveStatus.FAILED):
+                self._cleanup()
         #only reaches this when file is on both disks, failing now is recoverable
         swe = self.switch()
         if swe is not None:
@@ -398,7 +403,16 @@ class MoveHandle:
                     if self.status != MoveStatus.COPPIED:
                         return MoveError(MoveErrorCode.SWITCH_NOT_READY, 
                             "tried switching when state wasn't \"COPPIED\"")
+                # Cancellation wins until ownership is switched.
+                if self._cancel_event.is_set():
+                    if self._owns_temp:
+                        self.temp_path.unlink(missing_ok=True)
+                        self._owns_temp = False
+                    with self._state_lock:
+                        self.status = MoveStatus.CANCELLED
+                    return None
                 self.temp_path.rename(self.destination_path)
+                self._owns_temp = False
                 self.source_path.unlink()
                 with self._state_lock:
                     self._result = MoveResult(
@@ -417,5 +431,12 @@ class MoveHandle:
     def _cleanup(self):
         with self._file_lock:
             temp_path = self.temp_path
-            if temp_path.exists(): temp_path.unlink()
+            if self._owns_temp:
+                try:
+                    temp_path.unlink(missing_ok=True)
+                    self._owns_temp = False
+                except OSError as exc:
+                    with self._state_lock:
+                        self.error = MoveError(MoveErrorCode.MOVE_FAILED, str(exc))
+                        self.status = MoveStatus.FAILED
             return

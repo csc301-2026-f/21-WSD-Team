@@ -165,6 +165,7 @@ function renderDetails(row) {
         content.textContent = value == null ? unavailable : String(value);
         item.append(heading, content);
         grid.appendChild(item);
+        gridWindows.appendChild(item.cloneNode(true));
     }
     updateMoveControl();
 }
@@ -300,7 +301,7 @@ function renderTable() {
                 setText("file-move-status-windows", "Move actions are disabled while viewing mock preview data.");
             } else if (fileMoveCapability === true) {
                 setText("file-move-status", "Selected live file. Enter a destination branch mount before starting a move.");
-                setText("file-move-status-windows", "Selected live file. Enter a destination branch mount before starting a move.");
+                setText("file-move-status-windows", "Enter the full destination file path, including its filename.");
             } else if (fileMoveCapability === false) {
                 setText("file-move-status", "The backend reports file movement unavailable. You can try the implemented route after confirming the move; its result may be incomplete.");
                 setText("file-move-status-windows", "The backend reports file movement unavailable. You can try the implemented route after confirming the move; its result may be incomplete.");
@@ -671,7 +672,7 @@ async function startFileMoveWindows() {
         return;
     }
     if (!isAbsolutePath(selectedFile.path) || !isAbsolutePath(destination)) {
-        setText("file-move-status-windows", "The selected file and destination path use absolute paths.");
+        setText("file-move-status-windows", "Use absolute file paths, including the destination filename.");
         return;
     }
 
@@ -680,7 +681,7 @@ async function startFileMoveWindows() {
         : "";
     const demoMode = isDemoModeEnabled();
     if (!demoMode && !window.confirm(
-        `Move ${selectedFile.path} to ${destination}? The destination branch must already contain the matching parent directory.${capabilityWarning}`
+        `Move ${selectedFile.path} to ${destination}? This is the destination filename. Its parent directory must already exist.${capabilityWarning}`
     )) return;
 
     moveRequestPending = true;
@@ -763,7 +764,7 @@ async function refreshFileActivity() {
             selectedFile = pageRows.find(row => row.fileId === "demo-large-video") ?? null;
             if (selectedFile) {
                 document.getElementById("file-move-destination").value = "D:/Transferred";
-                document.getElementById("file-move-destination-windows").value = "D:/Transferred";
+                document.getElementById("file-move-destination-windows").value = "D:/Transferred/large_video.mp4";
             }
         }
         currentFileHistory().record(pageRows);
@@ -956,6 +957,7 @@ async function initialize() {
             moveCancelState = null;
             window.clearTimeout(movePollTimer);
         }
+        void detectOperatingSystem();
         void changeDataSource();
     });
     subscribeDemoSimulation(() => {

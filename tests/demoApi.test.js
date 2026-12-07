@@ -21,6 +21,7 @@ test("demo APIs serve local recommendations and move lifecycle without contactin
 
     try {
         const api = await import(`../frontend/js/api.js?demo-test=${Date.now()}`);
+        assert.deepEqual(await api.getOS(), { os: "linux" });
         const recommendations = await api.getRecommendations("raid0");
         assert.equal(recommendations.length, 1);
         assert.equal(recommendations[0].demoSample, true);

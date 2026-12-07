@@ -10,6 +10,7 @@ import {
     getDemoDevices,
     getDemoFileActivity,
     getDemoMetrics,
+    getDemoOS,
     getDemoProcesses,
     getDemoRecommendations,
     getDemoSubscriptions,
