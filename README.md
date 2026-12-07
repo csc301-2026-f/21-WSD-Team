@@ -2,6 +2,12 @@
 
 Wise Storage Director (WSD) is a cross-platform storage management and optimization application designed to help users make better use of storage devices with different performance characteristics.
 
+## Final Project Demo
+
+- [D5 Final Demo Video](https://youtu.be/74t0RRpioWQ)
+
+Permission: Teaching team only
+
 ## Project Overview
 
 Wise Storage Director (WSD) is a storage monitoring and optimization application designed to help users manage systems containing both SSDs and HDDs.
