@@ -125,9 +125,10 @@ test("mock mode supplies realistic file records without calling the backend", as
         const summary = summarizeFileActivity(rows);
 
         assert.equal(isMockDataEnabled(), true);
-        assert.equal(records.length, 12);
-        assert.equal(new Set(records.map(record => record.file_id)).size, 12);
-        assert.ok(records.every(record => record.source === "mock:file-io-preview"));
+        assert.equal(records.length, 13);
+        assert.equal(new Set(records.map(record => record.file_id)).size, 13);
+        assert.ok(records.filter(record => record.file_id !== "demo-large-video").every(record => record.source === "demo:simulated-activity"));
+        assert.equal(records.find(record => record.file_id === "demo-large-video").source, "demo:simulated-activity");
         assert.ok(records.some(record => record.path.includes("Chrome")));
         assert.ok(records.some(record => record.path.includes("Documents")));
         assert.ok(records.some(record => record.path.includes(".sqlite")));

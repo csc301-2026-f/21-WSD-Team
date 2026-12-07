@@ -503,10 +503,12 @@ Merged implementation: [PR #63](https://github.com/csc301-2026-f/21-WSD-Team/pul
     "created_at_utc": str, "updated_at_utc": str,
 }
 
-# FileMoveRecord (Stored migration status and byte counts)
+# FileMoveRecord (Stored move/copy status and byte counts)
 {
     "move_id": str, "recommendation_id": str | None, "host_id": str,
-    "file_id": str | None, "source_path": str, "target_path": str,
+    "file_id": str | None,
+    "action": str,                    # "move" or "copy" (defaults to "move")
+    "source_path": str, "target_path": str,
     "source_device_id": str | None, "target_device_id": str | None,
     "bytes_total": int | None, "bytes_moved": int,
     "status": str,                    # "pending", "approved", "in_progress", "completed", "failed", "cancelled"
@@ -1117,7 +1119,8 @@ def list_file_subscriptions(status: str | None = None) -> list[dict]: ...
 
 def save_file_move_record(record: dict) -> None: ...
 def get_incomplete_file_moves() -> list[dict]: ...
-def list_file_move_records(status: str | None = None, limit: int = 100) -> list[dict]: ...
+def list_file_move_records(status: str | None = None, limit: int = 100,
+                           action: str | None = None) -> list[dict]: ...
 
 def get_settings() -> dict: ...
 def save_settings(settings: dict) -> None: ...
@@ -1162,7 +1165,7 @@ def list_recommendations(mode: str | None = None) -> list[dict]: ...
 - [x] **TODO · SAHIL** — File monitoring subscriptions & move resume state persistence
   - **Answer / evidence:**
     - `file_subscriptions` persists watched files and folders across restarts (`subscription_id`, `host_id`, `path` UNIQUE, `target_type`, `status`, `created_at_utc`, `updated_at_utc`).
-    - `file_move_records` tracks file migration progress and lifecycle (`move_id`, `recommendation_id`, `source_path`, `target_path`, `bytes_total`, `bytes_moved`, `status`, `error_message`, timestamps).
+    - `file_move_records` tracks file move/copy progress and lifecycle (`move_id`, `recommendation_id`, `action` in `{"move", "copy"}`, `source_path`, `target_path`, `bytes_total`, `bytes_moved`, `status`, `error_message`, timestamps).
     - `get_incomplete_file_moves()` returns stored moves with `status IN ('approved', 'in_progress')`. Records persist across restarts, but CORE does not currently query them on startup or resume transfers from a saved byte offset.
     - CORE saves an `in_progress` record when a move starts. Live progress and results come from the move handle; ongoing byte counts and completion are not yet written back to the database.
 

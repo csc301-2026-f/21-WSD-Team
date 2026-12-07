@@ -25,6 +25,7 @@ class MoveErrorCode(str, Enum):
     MOVE_FAILED = "move_failed"
     MOVE_CANCELLED = "move_cancelled"
     COPPIED_BUT_ERRORED = "coppied_but_errored"
+    SWITCH_NOT_READY = "switch_not_ready"
 
 
 class MoveStatus(str, Enum):
@@ -116,18 +117,13 @@ class WindowsFileMover:
             dst_mnt//src_path"""
         handle, mve = self.start_move(source_path, destination_mount, destination_rel_path)
         if handle is None: return MoveResult(move_error=mve)
-        while not handle.wait(timeout=0.1):
+        while not handle.wait(timeout_sec=0.1):
             if progress_callback is not None: progress_callback(handle.progress)
             if cancel_call is not None and cancel_call(): handle.cancel(0.1)
         if progress_callback is not None: progress_callback(handle.progress)
         if handle.status == MoveStatus.COPPIED:
-            try:
-                handle.switch()
-            except Exception:
-                return MoveResult(move_error=MoveError(
-                    MoveErrorCode.COPPIED_BUT_ERRORED,
-                    "Could not swap file ownership."
-                ))
+            swe = handle.switch()
+            if swe: return MoveResult(move_error=swe)
         if handle.error is not None: 
             if handle.status != MoveStatus.COPPIED:
                 return MoveResult(move_error=
@@ -145,7 +141,7 @@ class WindowsFileMover:
             bytes_moved=handle.bytes_moved,
             total_bytes=handle.total_bytes,
             )
-        result = handle.result
+        result = handle.result()
         if result is None:
             return MoveResult(move_error=MoveError(
                 MoveErrorCode.MOVE_FAILED,
@@ -296,23 +292,61 @@ class MoveHandle:
         self.temp_path = destination_path.with_name(self.destination_path.name + ".moving")
         self.bytes_moved = 0
         self.status = MoveStatus.PENDING
-        self.result: MoveResult | None = None
         self.error: MoveError | None = None
 
+        self._owns_temp = False
+        self._result: MoveResult | None = None
         self._cancel_event = threading.Event()
         self._thread = threading.Thread(target=self._run, daemon=True)
+        self._file_lock = threading.Lock()
+        self._state_lock = threading.Lock()
         self._thread.start()
 
     @property
     def progress(self) -> float:
-        if self.total_bytes == 0:
-            return 100.0 if self.status in {MoveStatus.COMPLETED,MoveStatus.COPPIED} else 0.0
-        return min(100.0, self.bytes_moved / self.total_bytes * 100)
+        with self._state_lock:
+            if self.total_bytes == 0:
+                return 100.0 if self.status in {MoveStatus.COMPLETED,MoveStatus.COPPIED} else 0.0
+            return min(100.0, self.bytes_moved / self.total_bytes * 100)
+
+    def result(self) -> MoveResult | None:
+        with self._state_lock:
+            match self.status:
+                case MoveStatus.RUNNING | MoveStatus.PENDING:
+                    return None
+                case MoveStatus.FAILED:
+                    return MoveResult(move_error=self.error)
+                case MoveStatus.COPPIED:
+                    if self.error: return MoveResult(move_error=
+                        MoveError(MoveErrorCode.COPPIED_BUT_ERRORED, str(self.error)))
+                    else: return None
+                case MoveStatus.COMPLETED:
+                    if self._result is None:
+                        return MoveResult(move_error=MoveError(
+                            MoveErrorCode.MOVE_FAILED,
+                            "Move ended without producing a result.",
+                        ))
+                    return self._result
+                case MoveStatus.CANCELLED:
+                    return MoveResult(move_error=MoveError(
+                        MoveErrorCode.MOVE_CANCELLED,
+                        "Move cancelled.",
+                    ))
+
+    def is_running(self) -> bool:
+        with self._state_lock:
+            match self.status:
+                case MoveStatus.RUNNING | MoveStatus.PENDING:
+                    return True
+                case MoveStatus.FAILED | MoveStatus.COMPLETED | MoveStatus.CANCELLED:
+                    return False
+                case MoveStatus.COPPIED:
+                    return self.error is None
 
     def cancel(self, timeout_sec=None):
         self._cancel_event.set()
         self._thread.join(timeout_sec)
-        self._cleanup()
+        if not self._thread.is_alive(): self._cleanup()
         return not self._thread.is_alive()
 
     def wait(self, timeout_sec=None) -> bool:
@@ -325,45 +359,84 @@ class MoveHandle:
     def _run(self):
         temp_path = self.temp_path
         try:
-            self.status = MoveStatus.RUNNING
+            with self._state_lock: self.status = MoveStatus.RUNNING
             with self.source_path.open("rb") as src, temp_path.open("xb") as dst:
+                self._owns_temp = True
                 while chunk := src.read(self.chunk_size):
                     if self._cancel_event.is_set():
-                        self.status = MoveStatus.CANCELLED
+                        with self._state_lock: 
+                            self.status = MoveStatus.CANCELLED
                         return
                     dst.write(chunk)
-                    self.bytes_moved += len(chunk)
+                    with self._state_lock: self.bytes_moved += len(chunk)
             shutil.copystat(self.source_path, temp_path)
             if self._cancel_event.is_set():
-                self.status = MoveStatus.CANCELLED
+                with self._state_lock: self.status = MoveStatus.CANCELLED
                 return
-            self.status = MoveStatus.COPPIED
+            with self._state_lock: self.status = MoveStatus.COPPIED
         except Exception as exc:
-            self.error = exc
-            self.status = MoveStatus.FAILED
+            with self._state_lock: 
+                self.error = MoveError(MoveErrorCode.MOVE_FAILED,
+                    f"Move failed with exeption: {str(exc)}")
+                self.status = MoveStatus.FAILED
             return
+        finally:
+            if self.status in (MoveStatus.CANCELLED, MoveStatus.FAILED):
+                self._cleanup()
         #only reaches this when file is on both disks, failing now is recoverable
-        if self.status != MoveStatus.COPPIED: return
-        try: self.switch()
-        except Exception as exc:
-            self.error = exc
+        swe = self.switch()
+        if swe is not None:
+            with self._state_lock: 
+                self.error = swe
             return
 
     
-    def switch(self):
+    def switch(self) -> MoveError | None: 
         """switches the ownership of the file in storage.
-           if need to call this outside this class, wrap in try block"""
-        self.temp_path.rename(self.destination_path)
-        self.source_path.unlink()
-        self.result = MoveResult(
-            source_path=str(self.source_path),
-            destination_path=str(self.destination_path),
-            bytes_moved=self.bytes_moved,
-            total_bytes=self.total_bytes,
-        )
-        self.status = MoveStatus.COMPLETED
+        state must be \"COPPIED\" to attempt
+        returns MoveError on wrong state or name 
+        swap or unlink expection"""
+        try: 
+            with self._file_lock: 
+                with self._state_lock: 
+                    if self.status == MoveStatus.COMPLETED: return None
+                    if self.status != MoveStatus.COPPIED:
+                        return MoveError(MoveErrorCode.SWITCH_NOT_READY, 
+                            "tried switching when state wasn't \"COPPIED\"")
+                # Cancellation wins until ownership is switched.
+                if self._cancel_event.is_set():
+                    if self._owns_temp:
+                        self.temp_path.unlink(missing_ok=True)
+                        self._owns_temp = False
+                    with self._state_lock:
+                        self.status = MoveStatus.CANCELLED
+                    return None
+                self.temp_path.rename(self.destination_path)
+                self._owns_temp = False
+                self.source_path.unlink()
+                with self._state_lock:
+                    self._result = MoveResult(
+                        source_path=str(self.source_path),
+                        destination_path=str(self.destination_path),
+                        bytes_moved=self.bytes_moved,
+                        total_bytes=self.total_bytes,
+                    )
+                    self.status = MoveStatus.COMPLETED
+        except Exception as exc:
+            return MoveError(
+                    MoveErrorCode.COPPIED_BUT_ERRORED,
+                    f"Could not swap file ownership: {str(exc)}"
+                )
     
     def _cleanup(self):
-        temp_path = self.temp_path
-        if temp_path.exists(): temp_path.unlink()
-        return
+        with self._file_lock:
+            temp_path = self.temp_path
+            if self._owns_temp:
+                try:
+                    temp_path.unlink(missing_ok=True)
+                    self._owns_temp = False
+                except OSError as exc:
+                    with self._state_lock:
+                        self.error = MoveError(MoveErrorCode.MOVE_FAILED, str(exc))
+                        self.status = MoveStatus.FAILED
+            return

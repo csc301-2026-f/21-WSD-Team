@@ -19,6 +19,13 @@ def is_valid_utc(value):
 def create_http_api(core_service):
     http_api= Flask(__name__)
 
+    @http_api.get("/api/v1/OS")
+    def get_OS():
+        system = core_service.getOS()
+        data = {"os":system}
+        response = success_response(data)
+        return jsonify(response)
+
     @http_api.get("/api/v1/devices")
     def get_all_devices():
         all_devices = core_service.get_devices()
@@ -103,7 +110,14 @@ def create_http_api(core_service):
         file_path = action.get("file_path")
         destination_mount = action.get("destination_mount")
         recommendation_id = action.get("recommendation_id")
-        move_id = core_service.execute_movement(file_path, destination_mount, recommendation_id)
+
+        try:
+            move_id = core_service.execute_movement(
+                file_path, destination_mount, recommendation_id
+            )
+        except ValueError as error:
+            response = fail_response("INVALID_DESTINATION", str(error))
+            return jsonify(response), 400
         if isinstance(move_id, CoreError):
             response = fail_response("INVALID_MOVEMENT", move_id.code)
             return jsonify(response)

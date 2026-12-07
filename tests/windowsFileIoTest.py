@@ -45,12 +45,6 @@ def generate_file_io(directory: str, duration: int = 30):
     except KeyboardInterrupt:
         print("\nStopped by user.")
 
-    finally:
-        try:
-            filepath.unlink(missing_ok=True)
-        except OSError as e:
-            print(f"Could not delete test file: {e}")
-
     print(f"Completed approximately {operations} file operations.")
 
 

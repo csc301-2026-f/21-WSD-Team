@@ -6,6 +6,7 @@ from backend.linux.models import ErrorCode
 from .agent_adapter import LinuxAgentAdapter, WindowsAgentAdapter
 import logging
 import os
+import ntpath
 import uuid
 import subprocess
 
@@ -305,11 +306,35 @@ class CoreService:
         if isinstance(self.agent, LinuxAgentAdapter):
             move_handle = self.agent.start_move_file(file_path, destination_mount)
         else:
-            move_handle, error = self.agent.start_move(file_path, destination_mount)
+            # A bare drive preserves the source-relative path. Otherwise the
+            # caller supplies the complete destination filename.
+            if not isinstance(destination_mount, str):
+                raise ValueError("A Windows destination path is required")
+            mount, path = ntpath.splitdrive(destination_mount.replace("/", "\\"))
+            if (
+                len(mount) != 2 or mount[1] != ":"
+                or not mount[0].isascii() or not mount[0].isalpha()
+            ):
+                raise ValueError("Destination must use a Windows drive letter")
+            relative_path = None
+            if path not in ("", "\\"):
+                if not path.startswith("\\") or path.endswith("\\"):
+                    raise ValueError("Destination must be a full file path")
+                relative_path = path[1:]
+                parts = relative_path.split("\\")
+                if any(part in ("", ".", "..") for part in parts):
+                    raise ValueError("Destination contains an invalid path component")
+                if any(char in relative_path for char in '<>:"|?*') or any(
+                    ord(char) < 32 for char in relative_path
+                ):
+                    raise ValueError("Destination contains invalid characters")
+            move_handle, error = self.agent.start_move(
+                file_path, mount, relative_path
+            )
             if error is not None:
-                logger.error(f"File movement error:{error.code.name}")
-                error = CoreError(error.code.name)
-                return error
+                logger.error(f"File movement error: {error.code.name} {str(error)} "
+                             f"\n dest: {destination_mount} source: {file_path}")
+                return CoreError(error.code.name)
         self.movements[move_id] = move_handle
         record = {"move_id": move_id,
                   "recommendation_id": recommendation_id,
@@ -385,7 +410,7 @@ class CoreService:
                     result = result.destination_path
                 else:
                     result = result.move_error.code.name
-                    logger.error(f"File movement error: {result}")
+                    logger.error(f"File movement error: {result} {is_running}")
             return {"progress": progress, "is_running": is_running, "result": result}
 
 
@@ -420,3 +445,9 @@ class CoreService:
 
     def get_mergerfs_pool_device_ids(self):
         return set(self.get_mergerfs_pool_mounts())
+
+    def getOS(self):
+        if isinstance(self.agent, LinuxAgentAdapter):
+            return "linux"
+        else:
+            return "windows"
