@@ -2,7 +2,7 @@
 from types import SimpleNamespace
 from unittest.mock import Mock
 import pytest
-from backend.core.service import CoreService
+from backend.core.service import CoreService, CoreError
 from backend.core.agent_adapter import LinuxAgentAdapter
 
 
@@ -62,8 +62,9 @@ def test_move_error_uses_exception_text():
     error = ValueError("destination exists")
     error.code = SimpleNamespace(name="DESTINATION_EXISTS")
     core.agent.start_move.return_value = (None, error)
-    with pytest.raises(RuntimeError, match="destination exists"):
-        core.execute_movement("C:/data/a.bin", "D:")
+    result = core.execute_movement("C:/data/a.bin", "D:")
+    assert isinstance(result, CoreError)
+    assert result.code == "DESTINATION_EXISTS"
     assert not core.movements
 
 
