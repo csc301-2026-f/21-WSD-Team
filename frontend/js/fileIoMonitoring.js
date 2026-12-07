@@ -9,7 +9,8 @@ import {
     getFileActionStatus,
     getFileSubscriptions,
     getLatestFileActivity,
-    isMockDataEnabled
+    isMockDataEnabled,
+    getOS
 } from "./api.js";
 import { filterAndSortFileActivity, normalizeFileActivity, summarizeFileActivity } from "./fileIoApi.js";
 import { createRollingFileActivityHistory, rankFileActivity } from "./fileIoHistory.js";
@@ -206,28 +207,47 @@ function renderMoveProgress(progress, isRunning, completedSuccessfully = false, 
     const track = document.getElementById("file-move-progress-track");
     const fill = document.getElementById("file-move-progress-fill");
     const value = document.getElementById("file-move-progress-value");
-    if (!panel || !track || !fill || !value) return;
+    const panelWindows = document.getElementById("file-move-progress-windows");
+    const fileWindows = document.getElementById("file-move-progress-file-windows");
+    const destinationWindows = document.getElementById("file-move-progress-destination-windows");
+    const trackWindows = document.getElementById("file-move-progress-track-windows");
+    const fillWindows = document.getElementById("file-move-progress-fill-windows");
+    const valueWindows = document.getElementById("file-move-progress-value-windows");
+    if ((!panel || !track || !fill || !value) && (!panelWindows || !trackWindows || !fillWindows || !valueWindows)) return;
 
     panel.hidden = false;
+    panelWindows.hidden = false;
     if (file) file.textContent = activeMoveSourcePath;
+    if (fileWindows) fileWindows.textContent = activeMoveSourcePath;
     if (destination) destination.textContent = activeMoveDestination;
+    if (destinationWindows) destinationWindows.textContent = activeMoveDestination;
     const percent = getDisplayMoveProgress(progress, { isRunning, completedSuccessfully });
     if (percent === null) {
         track.removeAttribute("aria-valuenow");
         track.setAttribute("aria-valuetext", isRunning ? "Move in progress; percentage not reported" : "Final progress not reported");
         track.classList.toggle("is-indeterminate", isRunning);
+        trackWindows.removeAttribute("aria-valuenow");
+        trackWindows.setAttribute("aria-valuetext", isRunning ? "Move in progress; percentage not reported" : "Final progress not reported");
+        trackWindows.classList.toggle("is-indeterminate", isRunning);
         fill.style.width = isRunning ? "35%" : "0%";
+        fillWindows.style.width = isRunning ? "35%" : "0%";
         value.textContent = isRunning ? "Progress unavailable" : "Final progress unavailable";
+        valueWindows.textContent = isRunning ? "Progress unavailable" : "Final progress unavailable";
         return;
     }
 
     const progressLabel = formatMoveProgressPercent(percent);
     track.setAttribute("aria-valuenow", String(percent));
+    trackWindows.setAttribute("aria-valuenow", String(percent));
     const sourceLabel = isDemoAction ? "simulated" : "reported by backend";
     track.setAttribute("aria-valuetext", `${progressLabel}% ${sourceLabel}`);
     track.classList.remove("is-indeterminate");
+    trackWindows.setAttribute("aria-valuetext", `${progressLabel}% ${sourceLabel}`);
+    trackWindows.classList.remove("is-indeterminate");
     fill.style.width = `${percent}%`;
+    fillWindows.style.width = `${percent}%`;
     value.textContent = `${progressLabel}% ${sourceLabel}`;
+    valueWindows.textContent = `${progressLabel}% ${sourceLabel}`;
 }
 
 function filteredRows() {
@@ -561,6 +581,7 @@ async function cancelActiveFileMove() {
     moveCancelState = "requesting";
     const isDemoAction = actionId.startsWith("demo-move-");
     setText("file-move-status", isDemoAction ? "Requesting local demo cancellation..." : `Sending a cancellation request for move ${actionId}...`);
+    setText("file-move-status-windows", isDemoAction ? "Requesting local demo cancellation..." : `Sending a cancellation request for move ${actionId}...`);
     updateMoveControl();
     try {
         const accepted = await cancelFileAction(actionId);
@@ -575,9 +596,17 @@ async function cancelActiveFileMove() {
             : isDemoAction
                 ? "The local simulation did not accept cancellation; checking whether it already finished..."
                 : `The backend did not accept cancellation for move ${actionId}. Checking whether it already finished...`);
+        setText("file-move-status-windows", accepted
+            ? isDemoAction
+                ? "Demo cancellation requested. Waiting for the local simulation to confirm it..."
+                : `The cancellation request was accepted for move ${actionId}. Checking the final action status; acceptance alone does not confirm cancellation.`
+            : isDemoAction
+                ? "The local simulation did not accept cancellation; checking whether it already finished..."
+                : `The backend did not accept cancellation for move ${actionId}. Checking whether it already finished...`);
     } catch (error) {
         moveCancelState = "error";
         setText("file-move-status", `Cancellation request failed: ${error.message}. Checking move ${actionId}; it may still be running.`);
+        setText("file-move-status-windows", `Cancellation request failed: ${error.message}. Checking move ${actionId}; it may still be running.`);
     } finally {
         updateMoveControl();
         if (activeMoveActionId === actionId) void pollMoveStatus(actionId);
@@ -646,16 +675,13 @@ async function startFileMoveWindows() {
         return;
     }
 
-    const capabilityWarning = fileMoveCapability === false
-        ? " The backend reports file movement unavailable; the request may fail or start without returning a trackable action ID. Verify the file location before any retry."
-        : "";
-    const confirmed = window.confirm(
+    const demoMode = isDemoModeEnabled();
+    if (!demoMode && !window.confirm(
         `Move ${selectedFile.path} to ${destination}? The destination branch must already contain the matching parent directory.${capabilityWarning}`
-    );
-    if (!confirmed) return;
+    )) return;
 
     moveRequestPending = true;
-    setText("file-move-status-windows", "Sending the move request to the backend...");
+    setText("file-move-status-windows", demoMode ? "Starting the local demo simulation..." : "Sending the move request to the backend...");
     updateMoveControl();
     try {
         const actionId = await executeFileMove(selectedFile.path, destination);
@@ -663,7 +689,13 @@ async function startFileMoveWindows() {
             throw new Error("The backend did not return a move action ID.");
         }
         activeMoveActionId = actionId;
-        setText("file-move-status-windows", `Move started with action ID ${actionId}. Checking progress...`);
+        activeMoveSourcePath = selectedFile.path;
+        activeMoveDestination = destination;
+        moveCancelState = null;
+        renderMoveProgress(null, true);
+        setText("file-move-status-windows", demoMode
+            ? `Demo movement started with action ID ${actionId}. No file is being moved.`
+            : `Move started with action ID ${actionId}. Checking progress...`);
         updateMoveControl();
         void pollMoveStatus(actionId);
     } catch (error) {
@@ -726,7 +758,10 @@ async function refreshFileActivity() {
         pageRows = normalizeFileActivity(records);
         if (requestIsMock && !selectedFile) {
             selectedFile = pageRows.find(row => row.fileId === "demo-large-video") ?? null;
-            if (selectedFile) document.getElementById("file-move-destination").value = "D:/Transferred";
+            if (selectedFile) {
+                document.getElementById("file-move-destination").value = "D:/Transferred";
+                document.getElementById("file-move-destination-windows").value = "D:/Transferred";
+            }
         }
         currentFileHistory().record(pageRows);
         const observations = currentFileHistory().getObservations();
@@ -826,7 +861,7 @@ async function changeDataSource() {
     setText("file-move-status", demoMode
         ? "Demo Mode is active. File movement is simulated locally; no real file is moved."
         : "Loading move availability from the backend...");
-    setText("file-move-status-windows", isMockDataEnabled()
+    setText("file-move-status-windows", demoMode
         ? "Move actions are disabled while viewing mock preview data."
         : "Loading move availability from the backend...");
 
@@ -845,8 +880,10 @@ function syncDemoMove() {
             moveCancelState = null;
             window.clearTimeout(movePollTimer);
             setText("file-move-status", "Demo simulation reset. Select the sample file to start again.");
+            setText("file-move-status-windows", "Demo simulation reset. Select the sample file to start again.");
         }
         document.getElementById("file-move-progress").hidden = true;
+        document.getElementById("file-move-progress-windows").hidden = true;
         renderMoveProgress(null, false);
         updateMoveControl();
         return;
@@ -855,6 +892,7 @@ function syncDemoMove() {
     activeMoveDestination = action.destinationPath;
     activeMoveActionId = action.actionId;
     document.getElementById("file-move-destination").value = action.destinationPath;
+    document.getElementById("file-move-destination-windows").value = action.destinationPath;
     renderMoveProgress(action.progress, action.status === "running" || action.status === "cancelling");
     updateMoveControl();
     void pollMoveStatus(action.actionId);
@@ -874,8 +912,10 @@ function resetFileMoveSimulation() {
         renderDetails(null);
     }
     document.getElementById("file-move-progress").hidden = true;
+    document.getElementById("file-move-progress-windows").hidden = true;
     renderMoveProgress(null, false);
     setText("file-move-status", "Demo simulation reset. Ready to simulate the sample file again.");
+    setText("file-move-status-windows", "Demo simulation reset. Ready to simulate the sample file again.");
     updateMoveControl();
     if (isDemoModeEnabled()) void refreshFileActivity();
 }
@@ -927,6 +967,7 @@ async function initialize() {
         fileMoveCapability = true;
         reportedCapability = true;
         setText("file-move-status", "Demo Mode is active. File movement is simulated locally; no real file is moved.");
+        setText("file-move-status-windows", "Demo Mode is active. File movement is simulated locally; no real file is moved.");
     } else await loadCapabilities();
     if (initialGeneration === modeGeneration) await refreshFileActivity();
     if (isDemoModeEnabled()) syncDemoMove();
@@ -934,27 +975,16 @@ async function initialize() {
 
 async function detectOperatingSystem() {
     try {
-        const system = await getJson(''); //fill this in with path for CORE request
-        /*expected response: 
-        {
-            "status": "success",
-            "data": {
-                "os": "Windows" or "Linux"
-            }
-        }*/
-
+        const system = await getOS();
         const os = String(system.os || '').toLowerCase();
-
         document.body.classList.toggle(
             'windows',
             os.includes('windows')
         );
-
         document.body.classList.toggle(
             'linux',
             os.includes('linux')
         );
-
     } catch (error) {
         console.error('Unable to detect operating system:', error);
 

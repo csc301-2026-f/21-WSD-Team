@@ -81,6 +81,16 @@ function withActionTimeout(options = {}) {
     return { ...options, signal: AbortSignal.timeout(15_000) };
 }
 
+/* UNDERLYING OS */
+export async function getOS(){
+    if (isMockDataEnabled()){
+        return getDemoOS();
+    }
+
+    return getJson("/api/v1/OS");
+}
+
+
 /* DEVICES */
 
 export async function getDevices() {

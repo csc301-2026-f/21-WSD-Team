@@ -406,3 +406,9 @@ class CoreService:
 
     def get_mergerfs_pool_device_ids(self):
         return set(self.get_mergerfs_pool_mounts())
+
+    def getOS(self):
+        if isinstance(self.agent, LinuxAgentAdapter):
+            return "linux"
+        else:
+            return "windows"

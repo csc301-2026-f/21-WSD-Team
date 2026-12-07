@@ -7,6 +7,10 @@ import { DEMO_FILE_SIZE_BYTES, DEMO_MOVE_DURATION_MS, DEMO_SOURCE_PATH, getDemoA
 const DEMO_RECOMMENDATION_ID = "demo-recommendation-video";
 const demoSubscriptions = "wsd.demoSubscriptions";
 
+export function getDemoOS(){
+    return {os: "linux"};
+}
+
 export function getDemoDevices() {
     return mockDevices.map(device => {
         if (device.device_id === "disk_123") {
